@@ -20,6 +20,7 @@ import com.autonomousone.messages.messaging.ConversationNotificationChannels
 import com.autonomousone.messages.messaging.KnownContactLookup
 import com.autonomousone.messages.messaging.MessageClassifier
 import com.autonomousone.messages.messaging.OtpDetector
+import com.autonomousone.messages.messaging.SpamFilterSettings
 import com.autonomousone.messages.model.Sms
 import com.autonomousone.messages.navigation.AppLaunchIntent
 import com.autonomousone.messages.receiver.NotificationActionReceiver
@@ -116,7 +117,12 @@ object NotificationHelper {
                     contactMap.containsKey(ContactRepository.normalizePhone(sender)) ||
                         contactMap.containsKey(sender)
                 }
-            ).classify(sms.sender, sms.message, 1).category
+            ).classify(
+                sender = sms.sender,
+                body = sms.message,
+                type = 1,
+                spamPolicy = SpamFilterSettings(context).policy(),
+            ).category
         } catch (_: Throwable) {
             MessageCategory.UNKNOWN
         }

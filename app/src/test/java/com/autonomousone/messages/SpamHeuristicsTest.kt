@@ -1,6 +1,10 @@
 package com.autonomousone.messages
 
+import com.autonomousone.messages.messaging.SpamFilterLevel
 import com.autonomousone.messages.messaging.SpamHeuristics
+import com.autonomousone.messages.messaging.SpamPolicy
+import com.autonomousone.messages.messaging.SpamRule
+import com.autonomousone.messages.messaging.SpamRuleType
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -95,6 +99,76 @@ class SpamHeuristicsTest {
     fun `persian digits in the sender do not break the service shape`() {
         val result = spam("۲۰۰۰۱", "تخفیف ویژه خرید کنید https://shop.example")
         assertTrue(result.isSpam)
+    }
+
+    @Test
+    fun `a custom keyword rule can quarantine a specific campaign`() {
+        val policy = SpamPolicy(
+            rules = listOf(SpamRule("1", SpamRuleType.KEYWORD, "کمپین خاص"))
+        )
+        val result = SpamHeuristics.assess(
+            "+989121234567",
+            "کمپین خاص این هفته",
+            knownContact = false,
+            policy = policy,
+        )
+        assertTrue(result.isSpam)
+        assertTrue(SpamHeuristics.Reason.CUSTOM_RULE in result.reasons)
+    }
+
+    @Test
+    fun `a custom sender rule matches an alphanumeric sender`() {
+        val policy = SpamPolicy(
+            rules = listOf(SpamRule("1", SpamRuleType.SENDER_CONTAINS, "promo"))
+        )
+        assertTrue(
+            SpamHeuristics.assess("PROMO-SHOP", "متن عادی", false, policy).isSpam
+        )
+    }
+
+    @Test
+    fun `off disables the heuristic but keeps explicit rules`() {
+        val off = SpamPolicy(level = SpamFilterLevel.OFF)
+        assertTrue("normal mode still catches the ad", spam("20001", "تخفیف ویژه خرید کنید https://shop.example").isSpam)
+        assertFalse(
+            SpamHeuristics.assess("20001", "تخفیف ویژه", false, off).isSpam
+        )
+        val rule = SpamPolicy(
+            level = SpamFilterLevel.OFF,
+            rules = listOf(SpamRule("1", SpamRuleType.HAS_LINK)),
+        )
+        assertTrue(SpamHeuristics.assess("20001", "https://shop.example", false, rule).isSpam)
+    }
+
+    @Test
+    fun `strict catches a borderline suspicious campaign that normal ignores`() {
+        val body = "تخفیف ویژه https://shop.example"
+        assertFalse(spam("20001", body).isSpam)
+        val strict = SpamHeuristics.assess(
+            "20001", body, false, SpamPolicy(level = SpamFilterLevel.STRICT)
+        )
+        assertTrue(strict.isSpam)
+    }
+
+    @Test
+    fun `a learned alphanumeric sender boosts a suspicious message`() {
+        val policy = SpamPolicy(
+            level = SpamFilterLevel.STRICT,
+            learnedSenders = setOf("promo-"),
+        )
+        val result = SpamHeuristics.assess("PROMO-SHOP", "تخفیف ویژه", false, policy)
+        assertTrue(result.isSpam)
+        assertTrue(SpamHeuristics.Reason.LEARNED_SENDER in result.reasons)
+    }
+
+    @Test
+    fun `a known contact is exempt from custom rules`() {
+        val policy = SpamPolicy(
+            rules = listOf(SpamRule("1", SpamRuleType.KEYWORD, "تخفیف"))
+        )
+        assertFalse(
+            SpamHeuristics.assess("+989121234567", "تخفیف ویژه", true, policy).isSpam
+        )
     }
 
     private fun assertEqualsZero(value: Float) {

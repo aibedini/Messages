@@ -18,7 +18,9 @@ import kotlin.math.min
  * transaction messages are handled by [MessageClassifier] BEFORE this object is consulted, so a
  * bank receipt or a verification code can never be quarantined by a stray word.
  *
- * Everything here is pure and local: no network, no body logged, no model download.
+ * A [SpamPolicy] supplies the user's level, custom rules and learned sender keys. Manual rules are
+ * deterministic and run even when the level is OFF; learned keys only boost an already-suspicious
+ * message. Everything here is pure and local: no network, no body logged, no model download.
  */
 object SpamHeuristics {
 
@@ -28,6 +30,8 @@ object SpamHeuristics {
     const val KIND_UNKNOWN = "UNKNOWN"
     const val KIND_PROMOTION = "PROMOTION"
     const val KIND_PHISHING = "PHISHING"
+    const val KIND_CUSTOM = "CUSTOM_RULE"
+    const val KIND_LEARNED = "LEARNED_SENDER"
 
     enum class Reason {
         PROMOTIONAL_LANGUAGE,
@@ -37,29 +41,46 @@ object SpamHeuristics {
         CALL_TO_ACTION,
         SERVICE_SENDER,
         OPT_OUT,
+        CUSTOM_RULE,
+        LEARNED_SENDER,
     }
 
     data class Assessment(
         val score: Float,
         val reasons: List<Reason>,
+        /** Policy threshold this assessment was judged against. */
+        val threshold: Float = THRESHOLD,
     ) {
-        val isSpam: Boolean get() = score >= THRESHOLD
+        val isSpam: Boolean get() = score >= threshold
     }
 
     /**
      * @param knownContact a sender in the address book. Such a sender is never classified as spam,
      *   even when they forward an advertisement.
+     * @param policy the user's level and custom rules. Manual rules run even when the heuristic
+     *   level is OFF; learned senders only boost an already-suspicious message.
      */
     fun assess(
         rawSender: String,
         rawBody: String,
         knownContact: Boolean,
+        policy: SpamPolicy = SpamPolicy(),
     ): Assessment {
-        if (knownContact) return Assessment(0f, emptyList())
+        if (knownContact) return Assessment(0f, emptyList(), policy.level.threshold)
 
         val sender = DigitNormalizer.toAsciiDigits(rawSender).trim()
         val body = DigitNormalizer.toAsciiDigits(rawBody).lowercase()
-        if (body.isBlank()) return Assessment(0f, emptyList())
+        if (body.isBlank()) return Assessment(0f, emptyList(), policy.level.threshold)
+
+        // An explicit user rule is deterministic and applies even in OFF mode. Known contacts were
+        // exempted above so a broad keyword cannot silence a real conversation.
+        if (SpamRules.firstMatch(policy, rawSender, rawBody) != null) {
+            return Assessment(1f, listOf(Reason.CUSTOM_RULE), threshold = 0f)
+        }
+
+        if (policy.level == SpamFilterLevel.OFF) {
+            return Assessment(0f, emptyList(), threshold = 1.01f)
+        }
 
         val compactSender = sender.filter { it.isDigit() || it.isLetter() }
         val digits = compactSender.count { it.isDigit() }
@@ -124,15 +145,25 @@ object SpamHeuristics {
         // messages deliberately never get this discount.
         if (serviceUpdate && phishingHits == 0) score -= 0.35f
 
+        // A sender the user previously reported gets a boost. It is deliberately applied AFTER the
+        // neutral-message reset, so learning alone cannot turn a harmless message into spam.
+        if (SpamRules.learnedMatch(policy.learnedSenders, rawSender)) {
+            score += 0.30f
+            reasons += Reason.LEARNED_SENDER
+        }
+
         return Assessment(
             score = score.coerceIn(0f, 1f),
             reasons = reasons.distinct(),
+            threshold = policy.level.threshold,
         )
     }
 
     /** Human/diagnostic label for the strongest pattern, never the message body. */
     fun kind(assessment: Assessment): String = when {
+        Reason.CUSTOM_RULE in assessment.reasons -> KIND_CUSTOM
         Reason.PHISHING_LANGUAGE in assessment.reasons -> KIND_PHISHING
+        Reason.LEARNED_SENDER in assessment.reasons -> KIND_LEARNED
         Reason.PROMOTIONAL_LANGUAGE in assessment.reasons -> KIND_PROMOTION
         else -> KIND_UNKNOWN
     }

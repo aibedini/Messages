@@ -246,6 +246,12 @@ fun AppNavigation(
             )
         }
 
+        composable(Screen.SpamSettings.route) {
+            com.autonomousone.messages.ui.screens.SpamSettingsScreen(
+                navController = navController
+            )
+        }
+
         // ADR-007: linked-device pairing (primary trust device screen).
         composable(Screen.LinkedDevices.route) {
             com.autonomousone.messages.ui.screens.LinkedDevicesScreen(

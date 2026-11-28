@@ -8,6 +8,28 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 ---
 
+## v3.11.16 — 2026-11-28
+
+### 🎛️ Spam filter controls + adaptive learning
+
+- **Filter levels:** **Off** (manual rules only), **Normal** (strong ad/phishing patterns), and
+  **Strict** (more suspicious messages quarantined for review). The level is local and applies to
+  new messages immediately.
+- **Custom rules:** add rules for **sender contains**, **any short code**, **keyword**, **phrase**,
+  **contains a link**, or an advanced **regex** pattern. Each rule moves matching received messages
+  to **Spam**; rules can be deleted.
+- **Adaptive sender learning:** reporting spam or manually blocking a sender teaches a local sender
+  pattern (never the message body). Future look-alike senders get a score boost; **Not spam** and
+  unblocking forget the pattern.
+- **Re-scan existing messages:** after changing the level or rules, one action clears the derived
+  categories and re-judges stored conversations in the background. Messages, blocks, preferences and
+  AI grants are untouched.
+- **Settings entry:** Settings → Messaging → **Spam filter**.
+- **Privacy:** all rules, levels and learned sender keys stay on the phone; no message body leaves the
+  device and there is no spam-reputation server.
+
+---
+
 ## v3.11.15 — 2026-11-28
 
 ### 🗂️ Spam and Archived are separate folders

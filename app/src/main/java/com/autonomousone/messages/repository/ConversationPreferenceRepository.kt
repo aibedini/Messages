@@ -6,6 +6,7 @@ import com.autonomousone.messages.data.ConversationPreferenceEntity
 import com.autonomousone.messages.data.MessageCategory
 import com.autonomousone.messages.data.MessagesDatabase
 import com.autonomousone.messages.messaging.ConversationReadAudit
+import com.autonomousone.messages.messaging.SpamLearningStore
 import com.autonomousone.messages.utils.DiagnosticLog
 import kotlinx.coroutines.flow.Flow
 
@@ -293,6 +294,14 @@ class ConversationPreferenceRepository(context: Context) {
          */
         override suspend fun markNotSpam(threadId: Long, now: Long) {
             setCategoryOverride(threadId, MessageCategory.PERSONAL.name, now)
+        }
+
+        override fun learnBlocked(address: String) {
+            SpamLearningStore(appContext).recordBlocked(address)
+        }
+
+        override fun forgetBlocked(address: String) {
+            SpamLearningStore(appContext).forget(address)
         }
     }
 }

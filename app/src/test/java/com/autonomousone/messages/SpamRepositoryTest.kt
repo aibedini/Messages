@@ -127,6 +127,8 @@ class SpamRepositoryTest {
         val spamWrites = mutableListOf<Pair<Long, Boolean>>()
         val spamClears = mutableListOf<Pair<Long, Boolean>>()
         val notSpamLearns = mutableListOf<Long>()
+        val learnedBlocked = mutableListOf<String>()
+        val forgottenBlocked = mutableListOf<String>()
 
         /**
          * Trash writes. STRUCTURALLY ALWAYS EMPTY: [SpamBlockPort] exposes no way to
@@ -159,6 +161,14 @@ class SpamRepositoryTest {
         override suspend fun markNotSpam(threadId: Long, now: Long) {
             notSpamLearns += threadId
         }
+
+        override fun learnBlocked(address: String) {
+            learnedBlocked += address
+        }
+
+        override fun forgetBlocked(address: String) {
+            forgottenBlocked += address
+        }
     }
 
     private fun repository(port: FakePort, now: Long = 1_000L) =
@@ -172,6 +182,7 @@ class SpamRepositoryTest {
         assertTrue(outcome is SpamReportOutcome.Reported)
         assertEquals(listOf("09123456789"), port.blockedAdds)
         assertEquals(listOf(42L to true), port.spamWrites)
+        assertEquals(listOf("09123456789"), port.learnedBlocked)
         assertEquals("notification id is the sender hash", "09123456789".hashCode(), repository(port).notificationIdentity("09123456789"))
     }
 
@@ -193,6 +204,7 @@ class SpamRepositoryTest {
         assertEquals(listOf("09123456789"), port.blockedRemovals)
         assertEquals(listOf(42L to true), port.spamClears)
         assertEquals("Not-spam is learned so the heuristic cannot re-file it", listOf(42L), port.notSpamLearns)
+        assertEquals(listOf("09123456789"), port.forgottenBlocked)
     }
 
     @Test

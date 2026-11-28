@@ -163,6 +163,12 @@ interface SpamBlockPort {
      * no-op, because the spam-flag write above is the only durable contract those tests assert.
      */
     suspend fun markNotSpam(threadId: Long, now: Long) = Unit
+
+    /** Learn this sender pattern for the adaptive spam heuristic. Local only, no body stored. */
+    fun learnBlocked(address: String) = Unit
+
+    /** Forget the sender pattern when the user says it was not spam. */
+    fun forgetBlocked(address: String) = Unit
 }
 
 /**
@@ -196,6 +202,7 @@ class SpamRepository(
         // .effectiveCategory instead ranks an active report ABOVE the override.
         if (plan.blockAddress) port.block(address)
         port.markSpam(threadId, plan.blockedByReport, now())
+        port.learnBlocked(address)
 
         DiagnosticLog.event(
             "SPAM_ACTION",
@@ -214,9 +221,8 @@ class SpamRepository(
         val plan = SpamActionPlan.notSpam(normalized, blockedByReport)
         if (plan.unblockAddress) port.unblock(address)
         port.clearSpam(threadId, plan.clearBlockProvenanceOnUndo, now())
-        // The user has explicitly said this sender is not spam. Without this, the automatic
-        // classifier would put the conversation straight back into Spam on the next message.
         port.markNotSpam(threadId, now())
+        port.forgetBlocked(address)
 
         DiagnosticLog.event(
             "SPAM_ACTION",

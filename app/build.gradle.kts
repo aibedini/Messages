@@ -45,10 +45,10 @@ android {
         minSdk = 26
         targetSdk = 36
 
-        // v3.11.15: separate Spam and Archived folders with auto/reported provenance — patch release
-        // (173 / 3.11.15 follows 172 / 3.11.14).
-        versionCode = 173
-        versionName = "3.11.15"
+        // v3.11.16: spam levels, custom rules, adaptive sender learning — patch release
+        // (174 / 3.11.16 follows 173 / 3.11.15).
+        versionCode = 174
+        versionName = "3.11.16"
 
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

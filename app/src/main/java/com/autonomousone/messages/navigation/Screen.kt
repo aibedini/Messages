@@ -56,6 +56,8 @@ sealed class Screen(val route: String) {
 
     object MessagingSettings : Screen("messaging_settings")
 
+    object SpamSettings : Screen("spam_settings")
+
     object LinkedDevices : Screen("linked_devices")
 
     /**

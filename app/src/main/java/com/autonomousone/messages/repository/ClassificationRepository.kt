@@ -14,6 +14,8 @@ import com.autonomousone.messages.data.MessagesDatabase
 import com.autonomousone.messages.data.ThreadEffectiveCategory
 import com.autonomousone.messages.messaging.KnownContactLookup
 import com.autonomousone.messages.messaging.MessageClassifier
+import com.autonomousone.messages.messaging.SpamFilterSettings
+import com.autonomousone.messages.messaging.SpamPolicy
 import com.autonomousone.messages.security.ClassifiedConversation
 import com.autonomousone.messages.security.SensitiveReclassificationHook
 import com.autonomousone.messages.security.SensitiveReclassificationWiring
@@ -73,7 +75,15 @@ class ClassificationRepository(
      * broken wiring can never make classification (or the ingest path that schedules it)
      * throw — the hook is an enhancement, not a dependency.
      */
-    providedScopeRevocation: SensitiveReclassificationHook? = null
+    providedScopeRevocation: SensitiveReclassificationHook? = null,
+    /**
+     * The live spam level/rules/learning snapshot. Read once per classification (or batch) so a
+     * settings change is visible without rebuilding the repository; a default keeps every test and
+     * caller that predates the spam controls on the NORMAL policy.
+     */
+    private val spamPolicyProvider: () -> SpamPolicy = {
+        SpamFilterSettings(context.applicationContext).policy()
+    },
 ) {
 
     private val appContext = context.applicationContext
@@ -177,10 +187,12 @@ class ClassificationRepository(
         withContext(Dispatchers.IO) {
             try {
                 val previous = messageDao.get(message.source, message.providerId)
+                val spamPolicy = spamPolicyProvider()
                 val result = classifier.classify(
                     sender = message.rawAddress,
                     body = message.body,
-                    type = message.messageType
+                    type = message.messageType,
+                    spamPolicy = spamPolicy,
                 )
                 val row = MessageClassificationEntity(
                     source = message.source,
@@ -229,13 +241,15 @@ class ClassificationRepository(
             if (messages.isEmpty()) return@withContext 0
             try {
                 val now = System.currentTimeMillis()
+                val spamPolicy = spamPolicyProvider()
                 val rows = ArrayList<MessageClassificationEntity>(messages.size)
                 val classified = ArrayList<ClassifiedConversation>(messages.size)
                 for (message in messages) {
                     val result = classifier.classify(
                         sender = message.rawAddress,
                         body = message.body,
-                        type = message.messageType
+                        type = message.messageType,
+                        spamPolicy = spamPolicy,
                     )
                     classified += ClassifiedConversation(message.threadId, result.category.name)
                     val previous = messageDao.get(message.source, message.providerId)
@@ -347,6 +361,28 @@ class ClassificationRepository(
                     if (row.threadId !in live) conversationDao.delete(row.threadId)
                 }
             }
+        }
+    }
+
+    /**
+     * Drop both classification projections so the checkpointed backfill re-judges every stored
+     * message under a new policy.
+     *
+     * This is the ONLY destructive operation here, and it touches derivation data only: provider
+     * messages, user preferences, spam flags, blocks and AI grants are untouched. The caller must
+     * enqueue the backfill ([com.autonomousone.messages.classification.ClassificationBackfillWorker.reindex])
+     * or the categories stay empty until the next sweep.
+     */
+    suspend fun clearClassificationsForRescan(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            db.withTransaction {
+                messageDao.deleteAll()
+                conversationDao.deleteAll()
+            }
+            true
+        } catch (error: Throwable) {
+            DiagnosticLog.event("CATEGORY", "rescan-clear-failed")
+            false
         }
     }
 

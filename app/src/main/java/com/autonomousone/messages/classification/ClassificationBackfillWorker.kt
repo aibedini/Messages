@@ -115,14 +115,19 @@ class ClassificationBackfillWorker(
             }
         }
 
-        /** Start the sweep over again from the newest message (manual re-index). */
+        /** Start the sweep over again from the newest message (manual re-index / policy change). */
         fun reindex(context: Context) {
             for (source in listOf(MessageEntity.SOURCE_SMS, MessageEntity.SOURCE_MMS)) {
-                enqueueSource(context, source, reset = true)
+                enqueueSource(context, source, reset = true, replace = true)
             }
         }
 
-        private fun enqueueSource(context: Context, source: String, reset: Boolean) {
+        private fun enqueueSource(
+            context: Context,
+            source: String,
+            reset: Boolean,
+            replace: Boolean = false,
+        ) {
             val request = OneTimeWorkRequestBuilder<ClassificationBackfillWorker>()
                 // Local, IO-light and fully resumable: it may wait for a quiet,
                 // non-starved device rather than compete with the realtime path.
@@ -148,7 +153,7 @@ class ClassificationBackfillWorker(
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork(
                 uniqueName(source),
-                ExistingWorkPolicy.KEEP,
+                if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
                 request
             )
         }

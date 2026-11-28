@@ -886,6 +886,10 @@ interface MessageClassificationDao {
     @Query("DELETE FROM message_classification WHERE source = :source AND providerId = :providerId")
     suspend fun delete(source: String, providerId: Long)
 
+    /** Settings changed the spam policy: every row must be judged again by the backfill sweep. */
+    @Query("DELETE FROM message_classification")
+    suspend fun deleteAll()
+
     /**
      * Explicit orphan cleanup (see [MessageUserStateEntity] for why there is no
      * FK CASCADE). Only for identities the provider has PROVEN gone.
@@ -956,6 +960,10 @@ interface ConversationClassificationDao {
 
     @Query("DELETE FROM conversation_classification WHERE threadId = :threadId")
     suspend fun delete(threadId: Long)
+
+    /** Companion to [MessageClassificationDao.deleteAll] for a full policy re-scan. */
+    @Query("DELETE FROM conversation_classification")
+    suspend fun deleteAll()
 }
 
 /**

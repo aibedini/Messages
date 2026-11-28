@@ -82,7 +82,12 @@ class MessageClassifier(
      *   SPAM: only an INBOX message can be quarantined; a sent advertisement is
      *   just a sent message.
      */
-    fun classify(sender: String, body: String, type: Int): ClassificationResult {
+    fun classify(
+        sender: String,
+        body: String,
+        type: Int,
+        spamPolicy: SpamPolicy = SpamPolicy(),
+    ): ClassificationResult {
         val normalizedSender = DigitNormalizer.toAsciiDigits(sender).trim()
         val text = DigitNormalizer.toAsciiDigits(body)
         if (text.isBlank()) {
@@ -130,7 +135,7 @@ class MessageClassifier(
         // ── 4. SPAM — high-confidence local heuristic ───────────────────────
         // Only an INBOX message can be spam. Classifying the user's own outgoing text as spam would
         // hide their side of a conversation; a sent advertisement is still just a sent message.
-        val spam = SpamHeuristics.assess(sender, text, knownContact = known)
+        val spam = SpamHeuristics.assess(sender, text, knownContact = known, policy = spamPolicy)
         if (type == INBOX_MESSAGE_TYPE && spam.isSpam) {
             return ClassificationResult(
                 MessageCategory.SPAM,

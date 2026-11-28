@@ -3,6 +3,7 @@ package com.autonomousone.messages.repository
 import android.content.Context
 import android.content.SharedPreferences
 import android.provider.BlockedNumberContract
+import com.autonomousone.messages.messaging.SpamLearningStore
 
 /**
  * Blocked-number store.
@@ -59,6 +60,9 @@ class BlocklistRepository(private val context: Context) {
         val current = getBlocked().toMutableSet()
         current.add(norm)
         prefs.edit().putStringSet(KEY_BLOCKED, current).apply()
+        // Adaptive spam learning: a manual block is a strong local signal about this sender. Only
+        // the sender key is stored, never message text.
+        SpamLearningStore(context).recordBlocked(address)
 
         // Platform enforcement (best-effort).
         try {
@@ -84,6 +88,7 @@ class BlocklistRepository(private val context: Context) {
         val current = getBlocked().toMutableSet()
         current.removeAll { it == norm }
         prefs.edit().putStringSet(KEY_BLOCKED, current).apply()
+        SpamLearningStore(context).forget(address)
 
         try {
             context.contentResolver.delete(
