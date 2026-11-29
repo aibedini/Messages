@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MarkEmailRead
@@ -14,6 +15,7 @@ import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,7 +65,10 @@ fun HomeSelectionTopBar(
     archivedView: Boolean,
     allSelectedPinned: Boolean,
     allSelectedMuted: Boolean,
+    allSelected: Boolean,
     onClose: () -> Unit,
+    onSelectAll: () -> Unit,
+    onMarkSpam: () -> Unit,
     onMarkRead: () -> Unit,
     onMarkUnread: () -> Unit,
     onArchive: () -> Unit,
@@ -107,6 +112,18 @@ fun HomeSelectionTopBar(
                             .padding(horizontal = 12.dp)
                             .size(18.dp),
                         strokeWidth = 2.dp
+                    )
+                }
+                IconButton(onClick = onSelectAll, enabled = enabled && !allSelected) {
+                    Icon(
+                        imageVector = Icons.Default.SelectAll,
+                        contentDescription = stringResource(R.string.bulk_select_all)
+                    )
+                }
+                IconButton(onClick = onMarkSpam, enabled = enabled) {
+                    Icon(
+                        imageVector = Icons.Default.Block,
+                        contentDescription = stringResource(R.string.bulk_mark_spam)
                     )
                 }
                 IconButton(onClick = onMarkRead, enabled = enabled) {

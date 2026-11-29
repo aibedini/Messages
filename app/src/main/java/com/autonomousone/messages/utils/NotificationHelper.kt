@@ -91,6 +91,12 @@ object NotificationHelper {
             )
             return
         }
+        // A conversation marked as spam is quarantine-only: the sender is still allowed to reach
+        // the phone, but this message must not buzz or appear in the unread count.
+        if (preferences.isSpamBlocking(sms.threadId)) {
+            DiagnosticLog.event("NOTIFICATION", "thread=${sms.threadId} suppressed=spam")
+            return
+        }
 
         createNotificationChannel(context)
 

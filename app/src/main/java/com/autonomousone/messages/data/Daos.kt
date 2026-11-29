@@ -1061,6 +1061,24 @@ interface ConversationDao {
         """
         SELECT COALESCE(SUM(c.unreadCount), 0) FROM conversations c
         WHERE c.archived = 0
+          AND NOT EXISTS (
+            SELECT 1 FROM conversation_preferences p
+            WHERE p.threadId = c.threadId AND p.spam = 1
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM conversation_preferences pOverride
+            WHERE pOverride.threadId = c.threadId AND pOverride.categoryOverride = 'SPAM'
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM conversation_classification cc
+            WHERE cc.threadId = c.threadId AND cc.category = 'SPAM'
+              AND NOT EXISTS (
+                SELECT 1 FROM conversation_preferences p2
+                WHERE p2.threadId = c.threadId
+                  AND p2.categoryOverride IS NOT NULL
+                  AND p2.categoryOverride != 'SPAM'
+              )
+          )
           AND EXISTS (
             SELECT 1 FROM messages m
             WHERE m.threadId = c.threadId

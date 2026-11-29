@@ -8,6 +8,22 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 ---
 
+## v3.11.18 — 2026-11-29
+
+### 🧹 Spam is quarantine-only + bulk actions
+
+- **Marking spam no longer blocks the sender.** It only moves the conversation to the **Spam**
+  folder; **no message is deleted**. Blocking remains a separate explicit action.
+- **Immediate move:** the conversation leaves the Inbox/Archived list at once and appears under
+  **Spam**. An archived conversation is unarchived when marked spam.
+- **No noise:** a spam-marked conversation contributes **zero to the unread badge** and posts **no
+  notification** for new messages, even though the sender remains unblocked.
+- **Select all:** in selection mode the top bar now has a **Select all** action, plus a bulk
+  **Mark selected as spam** action. It respects the current tab, search and category.
+- **No delete / no unblock:** Not-spam returns the conversation and never removes a manual block.
+
+---
+
 ## v3.11.17 — 2026-11-29
 
 ### 🚨 Manual spam + message-style learning

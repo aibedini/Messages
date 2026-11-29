@@ -436,11 +436,13 @@
     <string name="notif_code_copied">کد کپی شد</string>
     <string name="notif_action_archive">بایگانی</string>
     <string name="spam_report_title">این گفتگو به‌عنوان هرزنامه علامت‌گذاری شود؟</string>
-    <string name="spam_report_body">پیام‌های این فرستنده به هرزنامه منتقل و فرستنده مسدود می‌شود. بعداً می‌توانید این کار را برگردانید.</string>
+    <string name="spam_report_body">پیام‌های این فرستنده به هرزنامه منتقل می‌شوند. فرستنده مسدود نمی‌شود. بعداً می‌توانید این کار را برگردانید.</string>
     <string name="list_mark_spam">علامت‌گذاری به‌عنوان هرزنامه</string>
+    <string name="bulk_select_all">انتخاب همه</string>
+    <string name="bulk_mark_spam">علامت‌گذاری موارد انتخاب‌شده به‌عنوان هرزنامه</string>
     <string name="spam_report_confirm">علامت‌گذاری به‌عنوان هرزنامه</string>
     <string name="spam_report_cancel">لغو</string>
-    <string name="spam_reported_snackbar">به‌عنوان هرزنامه علامت‌گذاری و مسدود شد</string>
+    <string name="spam_reported_snackbar">به هرزنامه منتقل شد</string>
     <string name="spam_report_undo">برگرداندن</string>
     <string name="spam_not_spam">هرزنامه نیست</string>
     <string name="spam_not_spam_done">به صندوق ورودی برگشت</string>
@@ -538,7 +540,7 @@
     <string name="conv_info_category_unknown">نامشخص</string>
     <string name="conv_info_block">مسدود کردن</string>
     <string name="conv_info_unblock">لغو مسدودی</string>
-    <string name="conv_info_report_spam">گزارش هرزنامه</string>
+    <string name="conv_info_report_spam">علامت‌گذاری به‌عنوان هرزنامه</string>
     <string name="conv_info_not_spam">هرزنامه نیست</string>
     <string name="conv_info_spam_reported">به عنوان هرزنامه گزارش شده</string>
     <string name="conv_info_move_to_trash">انتقال گفتگو به سبد حذف‌شده‌ها</string>

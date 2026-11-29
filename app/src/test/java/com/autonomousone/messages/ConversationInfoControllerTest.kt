@@ -481,14 +481,14 @@ class ConversationInfoControllerTest {
     // ── Spam & blocking ─────────────────────────────────────────────────────
 
     @Test
-    fun `report spam blocks the number, records provenance and shows the state`() {
+    fun `marking spam quarantines without blocking and shows the state`() {
         val fixture = Fixture()
         fixture.controller.load(phone)
         fixture.controller.reportSpam(phone)
 
         assertTrue(fixture.spamPort.spam)
-        assertTrue("the report created the block", fixture.spamPort.blockedByReport)
-        assertTrue(fixture.controller.state.value.blocked)
+        assertFalse("marking spam must not create a block", fixture.spamPort.blockedByReport)
+        assertFalse("the sender is not blocked", fixture.controller.state.value.blocked)
         assertTrue(fixture.controller.state.value.preference.spam)
         assertEquals(
             com.autonomousone.messages.repository.SpamSectionState.ReportAction.NOT_SPAM,
@@ -514,13 +514,13 @@ class ConversationInfoControllerTest {
     }
 
     @Test
-    fun `not spam undoes a block the report itself created`() {
+    fun `not spam after quarantine returns to the inbox without a block`() {
         val fixture = Fixture()
         fixture.controller.load(phone)
         fixture.controller.reportSpam(phone)
-        assertTrue(fixture.controller.state.value.blocked)
+        assertFalse(fixture.controller.state.value.blocked)
 
-        fixture.controller.notSpam(phone, blockedByReport = true)
+        fixture.controller.notSpam(phone, blockedByReport = false)
         assertFalse(fixture.controller.state.value.blocked)
         assertFalse(fixture.controller.state.value.preference.spam)
     }
@@ -615,16 +615,12 @@ class ConversationInfoControllerTest {
     }
 
     @Test
-    fun `spam report plan keeps the documented provenance precedence`() {
-        val manual = SpamActionPlan.report("09120000000", wasBlockedBefore = true)
-        assertFalse(manual.blockAddress)
-        assertFalse(manual.blockedByReport)
-        assertFalse(manual.clearBlockProvenanceOnUndo)
-
-        val fresh = SpamActionPlan.report("09120000000", wasBlockedBefore = false)
-        assertTrue(fresh.blockAddress)
-        assertTrue(fresh.blockedByReport)
-        assertTrue(fresh.clearBlockProvenanceOnUndo)
+    fun `spam plan is quarantine only and carries no block provenance`() {
+        val plan = SpamActionPlan.report("09120000000")
+        assertFalse(plan.blockAddress)
+        assertFalse(plan.blockedByReport)
+        assertFalse(plan.clearBlockProvenanceOnUndo)
+        assertTrue(plan.spam)
     }
 }
 

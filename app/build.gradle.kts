@@ -45,10 +45,10 @@ android {
         minSdk = 26
         targetSdk = 36
 
-        // v3.11.17: manual spam action + message-style learning — patch release
-        // (175 / 3.11.17 follows 174 / 3.11.16).
-        versionCode = 175
-        versionName = "3.11.17"
+        // v3.11.18: quarantine-only spam + select-all/bulk spam — patch release
+        // (176 / 3.11.18 follows 175 / 3.11.17).
+        versionCode = 176
+        versionName = "3.11.18"
 
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

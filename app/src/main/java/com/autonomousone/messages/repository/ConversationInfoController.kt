@@ -316,11 +316,10 @@ class ConversationInfoController(
     }
 
     /**
-     * "Report spam".
+     * "Mark as spam" — quarantine only.
      *
-     * Routed through [SpamRepository] so the block-provenance rule applies: the
-     * report never claims a block the user had already added manually, which is
-     * what keeps Not-Spam from silently unblocking their own decision.
+     * Routed through [SpamRepository]; it never blocks the sender (Block is a
+     * separate explicit action) and never deletes a message.
      *
      * NOTE ON SCOPE: the Category row is never auto-set to SPAM by a report — the
      * spam flag plus [SpamReportPolicy] decide the effective category, so a

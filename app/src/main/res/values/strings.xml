@@ -446,11 +446,13 @@
     <string name="notif_code_copied">Code copied</string>
     <string name="notif_action_archive">Archive</string>
     <string name="spam_report_title">Mark this conversation as spam?</string>
-    <string name="spam_report_body">Messages from this sender will be moved to Spam and the sender will be blocked. You can undo this later.</string>
+    <string name="spam_report_body">Messages from this sender will be moved to Spam. The sender will NOT be blocked. You can undo this later.</string>
     <string name="list_mark_spam">Mark as spam</string>
+    <string name="bulk_select_all">Select all</string>
+    <string name="bulk_mark_spam">Mark selected as spam</string>
     <string name="spam_report_confirm">Mark as spam</string>
     <string name="spam_report_cancel">Cancel</string>
-    <string name="spam_reported_snackbar">Marked as spam and blocked</string>
+    <string name="spam_reported_snackbar">Moved to Spam</string>
     <string name="spam_report_undo">Undo</string>
     <string name="spam_not_spam">Not spam</string>
     <string name="spam_not_spam_done">Returned to Inbox</string>
@@ -548,7 +550,7 @@
     <string name="conv_info_category_unknown">Unknown</string>
     <string name="conv_info_block">Block</string>
     <string name="conv_info_unblock">Unblock</string>
-    <string name="conv_info_report_spam">Report spam</string>
+    <string name="conv_info_report_spam">Mark as spam</string>
     <string name="conv_info_not_spam">Not spam</string>
     <string name="conv_info_spam_reported">Reported as spam</string>
     <string name="conv_info_move_to_trash">Move conversation to trash</string>

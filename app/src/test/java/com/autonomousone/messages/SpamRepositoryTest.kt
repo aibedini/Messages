@@ -66,26 +66,24 @@ class SpamRepositoryTest {
     // ── Pure plan: provenance ──────────────────────────────────────────────
 
     @Test
-    fun `report on an unblocked number creates the block and claims provenance`() {
-        val plan = SpamActionPlan.report("09123456789", wasBlockedBefore = false)
+    fun `marking spam is quarantine only and never blocks`() {
+        val plan = SpamActionPlan.report("09123456789")
 
-        assertTrue(plan.blockAddress)
-        assertFalse(plan.unblockAddress)
-        assertTrue(plan.spam)
-        assertTrue(plan.blockedByReport)
-        assertTrue(plan.clearBlockProvenanceOnUndo)
-    }
-
-    @Test
-    fun `report on an already-blocked number keeps the block as the user's own`() {
-        val plan = SpamActionPlan.report("09123456789", wasBlockedBefore = true)
-
-        // The block already exists, so the report must not re-issue the system
-        // contract write and must NOT claim the block as its own.
         assertFalse(plan.blockAddress)
+        assertFalse(plan.unblockAddress)
         assertTrue(plan.spam)
         assertFalse(plan.blockedByReport)
         assertFalse(plan.clearBlockProvenanceOnUndo)
+    }
+
+    @Test
+    fun `marking spam leaves an existing manual block untouched`() {
+        val port = FakePort(blocked = mutableSetOf("09123456789"))
+        runBlocking { repository(port).reportSpam(threadId = 42L, address = "09123456789") }
+
+        assertTrue("marking spam must not add a block", port.blockedAdds.isEmpty())
+        assertTrue("marking spam must not remove a block", port.blockedRemovals.isEmpty())
+        assertEquals(listOf(42L to false), port.spamWrites)
     }
 
     @Test
@@ -180,7 +178,7 @@ class SpamRepositoryTest {
         SpamRepository(port, now = { now })
 
     @Test
-    fun `report blocks the sender, marks the conversation spam and partitions events`() = runBlocking {
+    fun `marking spam quarantines the conversation without blocking`() = runBlocking {
         val port = FakePort()
         val outcome = repository(port).reportSpam(
             threadId = 42L,
@@ -189,8 +187,8 @@ class SpamRepositoryTest {
         )
 
         assertTrue(outcome is SpamReportOutcome.Reported)
-        assertEquals(listOf("09123456789"), port.blockedAdds)
-        assertEquals(listOf(42L to true), port.spamWrites)
+        assertTrue("marking spam must not block the sender", port.blockedAdds.isEmpty())
+        assertEquals(listOf(42L to false), port.spamWrites)
         assertEquals(listOf("09123456789"), port.learnedBlocked)
         assertEquals(
             "the style example is learned with the sender",
@@ -201,22 +199,13 @@ class SpamRepositoryTest {
     }
 
     @Test
-    fun `report of a pre-existing manual block does not claim provenance`() = runBlocking {
-        val port = FakePort(blocked = mutableSetOf("09123456789"))
-        repository(port).reportSpam(threadId = 42L, address = "09123456789")
-
-        assertTrue("no second block write", port.blockedAdds.isEmpty())
-        assertEquals(listOf(42L to false), port.spamWrites)
-    }
-
-    @Test
-    fun `not spam returns the conversation to the inbox`() = runBlocking {
+    fun `not spam returns the conversation to the inbox without unblocking`() = runBlocking {
         val port = FakePort()
         repository(port).reportSpam(threadId = 42L, address = "09123456789")
-        repository(port).notSpam(threadId = 42L, address = "09123456789", blockedByReport = true)
+        repository(port).notSpam(threadId = 42L, address = "09123456789", blockedByReport = false)
 
-        assertEquals(listOf("09123456789"), port.blockedRemovals)
-        assertEquals(listOf(42L to true), port.spamClears)
+        assertTrue("quarantine never created a block to remove", port.blockedRemovals.isEmpty())
+        assertEquals(listOf(42L to false), port.spamClears)
         assertEquals("Not-spam is learned so the heuristic cannot re-file it", listOf(42L), port.notSpamLearns)
         assertEquals(listOf("09123456789"), port.forgottenBlocked)
     }
@@ -311,24 +300,21 @@ class SpamRepositoryTest {
 
     /**
      * MARK AS SPAM must never be a delete. The conversation keeps every message, the
-     * sender is blocked, and the conversation is *categorised* as Spam — the only
-     * flows allowed to move a message to Trash are an explicit user delete and the
-     * expired-OTP cleanup.
+     * sender is left unblocked, and the conversation is only *quarantined* as Spam.
      *
      * This is asserted against the public surface (no delete/trash/purge member can
-     * exist at all) as well as behaviourally (a report writes ONLY block + spam
-     * state), because the failure mode — spam silently deleting a user's messages —
-     * is unrecoverable.
+     * exist at all) as well as behaviourally (a report writes ONLY spam state),
+     * because the failure mode — spam silently deleting a user's messages — is
+     * unrecoverable.
      */
     @Test
-    fun `a spam report never trashes or deletes anything`() = runBlocking {
+    fun `a spam report never trashes, deletes or blocks anything`() = runBlocking {
         val port = FakePort()
         val outcome = repository(port).reportSpam(threadId = 42L, address = "09123456789")
 
         assertTrue(outcome is SpamReportOutcome.Reported)
-        // Behaviour: only a block and a spam-state write happened.
-        assertEquals(listOf("09123456789"), port.blockedAdds)
-        assertEquals(listOf(42L to true), port.spamWrites)
+        assertTrue("marking spam must not block", port.blockedAdds.isEmpty())
+        assertEquals(listOf(42L to false), port.spamWrites)
         assertTrue("a report must not touch trash state", port.trashWrites.isEmpty())
         assertTrue("a report must not unblock anything", port.blockedRemovals.isEmpty())
 
@@ -343,9 +329,9 @@ class SpamRepositoryTest {
     fun `not spam restores the conversation and never trashes it`() = runBlocking {
         val port = FakePort()
         repository(port).reportSpam(threadId = 42L, address = "09123456789")
-        repository(port).notSpam(threadId = 42L, address = "09123456789", blockedByReport = true)
+        repository(port).notSpam(threadId = 42L, address = "09123456789", blockedByReport = false)
 
-        assertEquals(listOf(42L to true), port.spamClears)
+        assertEquals(listOf(42L to false), port.spamClears)
         assertTrue(port.trashWrites.isEmpty())
     }
 }

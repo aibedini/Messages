@@ -1498,6 +1498,42 @@ class HomeViewModel(
         selection = selection.toggle(threadId)
     }
 
+    /** Select every currently visible conversation (respects tab, search and category). */
+    fun selectAllVisible(threadIds: Collection<Long>) {
+        if (threadIds.isEmpty()) return
+        selection = selection.addAll(threadIds)
+    }
+
+    /** True when every currently visible conversation is already selected. */
+    fun allVisibleSelected(threadIds: Collection<Long>): Boolean =
+        threadIds.isNotEmpty() && threadIds.all { it in selection.keys }
+
+    /** Bulk quarantine: no block, no delete, and archived threads move out of Archived. */
+    fun bulkMarkSpam() {
+        val ids = selection.keys.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            for (threadId in ids) {
+                val sms = roomConversationsState.firstOrNull { it.threadId == threadId } ?: continue
+                if (isArchivedThread(threadId)) {
+                    archiveRepository.unarchiveThread(threadId)
+                    withContext(Dispatchers.Main) { archivedIds.remove(threadId) }
+                }
+                runCatching {
+                    spamRepository.reportSpam(
+                        threadId = threadId,
+                        address = sms.sender,
+                        body = sms.message,
+                    )
+                }
+            }
+            withContext(Dispatchers.Main) {
+                selection = selection.clear()
+                renderConversations()
+            }
+        }
+    }
+
     /** X in the selection top bar, BACK, or leaving the screen. */
     fun clearSelection() {
         if (selection.active) selection = selection.clear()

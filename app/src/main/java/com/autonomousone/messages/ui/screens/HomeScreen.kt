@@ -278,7 +278,10 @@ fun HomeScreen(
                     archivedView = selectedFilter == ConversationFilter.Archived,
                     allSelectedPinned = viewModel.allSelectedPinned(),
                     allSelectedMuted = viewModel.allSelectedMuted(),
+                    allSelected = viewModel.allVisibleSelected(filteredList.map { it.threadId }),
                     onClose = { viewModel.clearSelection() },
+                    onSelectAll = { viewModel.selectAllVisible(filteredList.map { it.threadId }) },
+                    onMarkSpam = { viewModel.bulkMarkSpam() },
                     onMarkRead = { viewModel.bulkMarkRead() },
                     onMarkUnread = { viewModel.bulkMarkUnread() },
                     onArchive = { viewModel.bulkArchive() },
@@ -618,7 +621,7 @@ fun HomeScreen(
                     HomeConfirmDialog(
                         title = stringResource(R.string.spam_report_title),
                         body = "${viewModel.displayNameFor(target.sender)}\n\n$spamReportBody",
-                        destructive = true,
+                        destructive = false,
                         onConfirm = {
                             pendingSpam = null
                             viewModel.reportSpamConversation(target)

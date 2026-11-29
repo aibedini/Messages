@@ -77,6 +77,10 @@ class ConversationPreferenceRepository(context: Context) {
     fun categoryOverrideBlocking(threadId: Long): String? =
         dao.getBlocking(threadId)?.categoryOverride
 
+    /** The user marked this conversation as spam (quarantine only, not a block). */
+    fun isSpamBlocking(threadId: Long): Boolean =
+        dao.getBlocking(threadId)?.spam == true
+
     suspend fun hasCustomNotificationChannel(threadId: Long): Boolean =
         dao.get(threadId)?.customNotificationChannel == true
 

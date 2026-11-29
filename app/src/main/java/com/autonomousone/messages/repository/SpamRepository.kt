@@ -5,32 +5,19 @@ import com.autonomousone.messages.data.MessageCategory
 import com.autonomousone.messages.utils.DiagnosticLog
 
 /**
- * LOCAL spam report / block provenance (v3.4.0 FEATURE 15).
+ * LOCAL spam quarantine (v3.4.0 FEATURE 15, revised in v3.11.18).
  *
  * WHAT THIS IS — AND IS NOT
  * -------------------------
- * "Mark as spam & block" is a LOCAL action. There is no carrier, Google or
- * server report endpoint in v3.4.0, so nothing here may claim a message was
- * "reported" to anybody: the report is a durable on-device decision. Messages
- * are NEVER deleted by a report — the conversation moves to the Spam category
- * and the sender is blocked.
+ * "Mark as spam" is a LOCAL, reversible, QUARANTINE-ONLY action: the conversation
+ * moves to the Spam folder, its notification and unread badge are suppressed, but
+ * the sender is NOT blocked and no message is deleted. Blocking is a separate,
+ * explicit operation.
  *
- * THE PROVENANCE RULE (the reason this class exists)
- * -------------------------------------------------
- * Not-Spam must return the conversation to the Inbox, but it must NOT unblock a
- * number the user had blocked MANUALLY at some earlier point. Blocking and
- * spam-reporting are different user intents that happen to share one blocklist,
- * so the report records whether IT created the block
- * ([ConversationPreferenceEntity.spamBlockedByReport]) exactly once, at report
- * time:
- *
- *   wasBlockedBefore == false → block added by the report   → Not-Spam unblocks
- *   wasBlockedBefore == true  → the user's own earlier block → Not-Spam keeps it
- *
- * The decision is a PURE function ([SpamReportPlan.from]) so it is unit-tested
- * without Room, ContentResolver or Android — the durable writes are then applied
- * through the same field-scoped DAO writers everything else uses, so a spam
- * report can never clobber a mute, a category override or a manual-unread flag.
+ * Legacy rows may still carry `spamBlockedByReport` from versions where a report
+ * also blocked. Not-Spam must return the conversation to the Inbox without ever
+ * unblocking a number the user had blocked manually; the provenance fields are
+ * retained so those old rows can still be undone correctly.
  */
 object SpamReportPolicy {
 
@@ -84,29 +71,19 @@ data class SpamActionPlan(
     companion object {
 
         /**
-         * Plan for "Mark as spam & block".
+         * Plan for "Mark as spam".
          *
-         * @param normalizedAddress address normalized by the caller
-         *   (`BlocklistRepository.normalize`).
-         * @param wasBlockedBefore whether the address was ALREADY on the
-         *   user's blocklist before this report. A pre-existing manual block is
-         *   preserved as the user's own decision, so the report does not claim
-         *   provenance over it.
+         * This is QUARANTINE ONLY: it moves the conversation to Spam and never blocks the sender.
+         * Blocking is a separate explicit action ([block]); conflating the two made marking an
+         * archived ad silently block a number the user never chose to block.
          */
-        fun report(
-            normalizedAddress: String,
-            wasBlockedBefore: Boolean
-        ): SpamActionPlan = SpamActionPlan(
+        fun report(normalizedAddress: String): SpamActionPlan = SpamActionPlan(
             normalizedAddress = normalizedAddress,
-            // Adding an address that is already blocked is a harmless no-op, but
-            // it is skipped so a report can never overwrite the manual block's
-            // shape (and the system contract write is not re-issued needlessly).
-            blockAddress = !wasBlockedBefore,
+            blockAddress = false,
             unblockAddress = false,
             spam = true,
-            blockedByReport = !wasBlockedBefore,
-            // Not-Spam may clear the block ONLY when the report created it.
-            clearBlockProvenanceOnUndo = !wasBlockedBefore
+            blockedByReport = false,
+            clearBlockProvenanceOnUndo = false
         )
 
         /**
@@ -185,11 +162,10 @@ class SpamRepository(
 ) {
 
     /**
-     * "Mark as spam & block".
+     * "Mark as spam": quarantine the conversation, never block the sender.
      *
-     * Reads the pre-existing block state FIRST (before any write), then applies
-     * the plan. Reading first is what makes the provenance trustworthy: once the
-     * report has added the block, "was it already blocked?" is unanswerable.
+     * A block is a separate deliberate action; marking an archived ad as spam
+     * must not silently stop a number from reaching the phone.
      */
     suspend fun reportSpam(
         threadId: Long,
@@ -200,24 +176,21 @@ class SpamRepository(
         if (normalized.isBlank()) {
             return SpamReportOutcome.InvalidAddress
         }
-        val wasBlockedBefore = port.isBlocked(normalized)
-        val plan = SpamActionPlan.report(normalized, wasBlockedBefore)
+        val plan = SpamActionPlan.report(normalized)
 
         // NOTE: the category override is deliberately NOT cleared. A report is a
         // reversible user action, and destroying an unrelated user preference to
         // make the report visible would lose data on Undo. SpamReportPolicy
         // .effectiveCategory instead ranks an active report ABOVE the override.
-        if (plan.blockAddress) port.block(address)
         port.markSpam(threadId, plan.blockedByReport, now())
         port.learnBlocked(address)
         port.learnExample(address, body)
 
         DiagnosticLog.event(
             "SPAM_ACTION",
-            "thread=$threadId reported=1 blockedByReport=${plan.blockedByReport} " +
-                "preExistingBlock=$wasBlockedBefore"
+            "thread=$threadId reported=1 blocked=false"
         )
-        return SpamReportOutcome.Reported(plannedUnblockOnUndo = plan.clearBlockProvenanceOnUndo)
+        return SpamReportOutcome.Reported(plannedUnblockOnUndo = false)
     }
 
     /** "Not spam": returns the conversation to the Inbox without deleting anything. */

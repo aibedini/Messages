@@ -131,6 +131,7 @@ import com.autonomousone.messages.messaging.SimNumberFormat
 import com.autonomousone.messages.model.Sms
 import com.autonomousone.messages.navigation.Screen
 import com.autonomousone.messages.repository.ContactRepository
+import com.autonomousone.messages.repository.ArchiveRepository
 import com.autonomousone.messages.repository.BlocklistRepository
 import com.autonomousone.messages.repository.ConversationPreferenceRepository
 import com.autonomousone.messages.repository.ConversationParticipantActions
@@ -1972,6 +1973,7 @@ fun ConversationScreen(
                     confirmReportSpam = false
                     screenScope.launch {
                         val body = messages.lastOrNull { it.type == 1 }?.message
+                        ArchiveRepository(context).unarchiveThread(threadId)
                         spamRepository.reportSpam(threadId, recipientPhone, body)
                         snackbarHostState.showSnackbar(spamReportedMessage)
                         navController.popBackStack()
