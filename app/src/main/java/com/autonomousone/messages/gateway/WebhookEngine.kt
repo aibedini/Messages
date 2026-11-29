@@ -3,11 +3,11 @@ package com.autonomousone.messages.gateway
 import android.content.Context
 import android.util.Log
 import com.autonomousone.messages.model.Sms
+import com.autonomousone.messages.repository.ArchiveRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -18,37 +18,71 @@ import java.net.URL
  * and transmitted by EventUploader with retry/ACK. What remains here is the
  * user-configured LOCAL webhook only: best-effort by design, consent-gated,
  * unchanged behaviour.
+ *
+ * v0.41 (`messages-live-webhook-v1`): this local webhook is the ONE live
+ * inbound feed for GOD AI, and it stays best-effort — no retry queue, no new
+ * foreground service, no WorkManager loop, because buying reliability with
+ * persistent battery cost is a trade-off the owner explicitly does not want.
+ * What is added is only what must never leave the phone: archived/HIDDEN
+ * threads, oversized messages and over-cap bursts are dropped with a code-only
+ * log. The payload grows `archived` (always false on the wire) and keeps every
+ * existing key unchanged; the HMAC headers are unchanged.
  */
 object WebhookEngine {
 
     private const val TAG = "WEBHOOK_ENGINE"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /**
+     * In-process fixed-window cap (60 POSTs/min). Deliberately not persisted and
+     * not scheduled: a process restart resetting it is fine, and a drop here is
+     * recovered by the SMS backup import / GMweb outbound sync — never by a
+     * local retry queue.
+     */
+    private val rateLimiter = PerMinuteRateLimiter()
+
     /** Local webhook dispatch for incoming SMS (best-effort, never critical). */
     fun sendLocalWebhook(context: Context, sms: Sms) {
         val prefs = GatewayPreferences(context)
-        if (!GatewayAccessPolicy.canTransmit(prefs.hasGatewayConsent, prefs.isEnabled)) {
-            Log.d(TAG, "Gateway consent is absent or gateway is disabled; skipping webhook dispatch")
-            return
-        }
         val webhookUrl = prefs.webhookUrl.trim()
-        if (webhookUrl.isBlank()) return
-        if (!webhookUrl.startsWith("https://")) {
-            Log.w(TAG, "Webhook URL rejected — HTTPS required")
+
+        // 1) The gates that already existed: gateway consent + runtime enabled,
+        //    URL configured, HTTPS only.
+        WebhookDispatchPolicy.configurationSkip(
+            hasConsentAndEnabled =
+                GatewayAccessPolicy.canTransmit(prefs.hasGatewayConsent, prefs.isEnabled),
+            webhookUrl = webhookUrl,
+        )?.let { skip ->
+            Log.d(TAG, skip.code)
             return
         }
+
+        // 2) HIDE/archive in the app hides the conversation from AI too: the
+        //    archive store uses the same provider thread ids this Sms carries.
+        val archived = ArchiveRepository(context).isArchived(sms.threadId)
+        WebhookDispatchPolicy.eventSkip(
+            archived = archived,
+            messageLength = sms.message.length,
+        )?.let { skip ->
+            Log.d(TAG, skip.code)
+            return
+        }
+
+        // 3) Fixed-window burst cap. Drop (do not queue): the receiver is not a
+        //    durable transport, and 60+ inbound SMS in one minute is abnormal.
+        if (!rateLimiter.tryAcquire(System.currentTimeMillis())) {
+            Log.d(TAG, WebhookDispatchPolicy.Skip.RATE_LIMITED.code)
+            return
+        }
+
         scope.launch { post(webhookUrl, sms, prefs.webhookSecret) }
     }
 
     private fun post(webhookUrl: String, sms: Sms, signingSecret: String) {
         try {
-            val json = JSONObject().apply {
-                put("event", "sms_received")
-                put("sender", sms.sender)
-                put("message", sms.message)
-                put("timestamp", sms.date)
-                put("threadId", sms.threadId)
-            }
+            // archived=false: an archived thread never reaches post() — the flag
+            // is carried on the wire for additive forward-compatibility.
+            val body = WebhookPayload.build(sms, archived = false).toString()
             val conn = (URL(webhookUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -60,19 +94,20 @@ object WebhookEngine {
                 readTimeout = 8_000
                 doOutput = true
             }
-            val body = json.toString()
             if (signingSecret.isNotBlank()) {
                 // HMAC-SHA256 over "<timestamp>.<body>" so receivers can verify
-                // authenticity and reject replayed payloads.
+                // authenticity and reject replayed payloads. Unchanged v1 contract.
                 val timestamp = System.currentTimeMillis().toString()
                 conn.setRequestProperty("X-Timestamp", timestamp)
                 conn.setRequestProperty("X-Signature", hmacSha256(signingSecret, "$timestamp.$body"))
             }
             conn.outputStream.use { os -> os.write(body.toByteArray(Charsets.UTF_8)) }
-            Log.d(TAG, "Local webhook dispatched → $webhookUrl, HTTP ${conn.responseCode}")
+            // Code-only: no URL, body, phone number or secret in logcat.
+            Log.d(TAG, "webhook_delivered http=${conn.responseCode}")
             conn.disconnect()
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to dispatch local webhook to $webhookUrl", e)
+            // Code-only: no URL, body or phone number in logcat.
+            Log.e(TAG, "webhook_dispatch_failed error=${e.javaClass.simpleName}")
         }
     }
 
