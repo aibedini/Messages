@@ -1,0 +1,115 @@
+package com.autonomousone.messages.gateway
+
+import com.autonomousone.messages.model.Sms
+import org.json.JSONObject
+
+/**
+ * v0.41 (`messages-live-webhook-v1`) — the ONE place that decides whether an
+ * inbound SMS may become a local-webhook POST, plus the ONE place that shapes
+ * the wire payload.
+ *
+ * Deliberately Android-free: [WebhookEngine] reads the preferences/archive
+ * stores and hands the facts to these functions, so the privacy/limits
+ * contract is JVM-unit-testable without a device or emulator.
+ *
+ * Contract (`docs/live-webhook-ai.md`):
+ *  - best effort, never retried, never queued — a dropped event is recovered
+ *    by the existing SMS backup import / GMweb outbound sync;
+ *  - HIDE/archive in the app hides the conversation from AI too (same thread
+ *    ids as [com.autonomousone.messages.repository.ArchiveRepository]);
+ *  - HTTPS only, gateway consent required; blocked senders never reach this
+ *    path (they are dropped earlier in `IncomingMessageDispatcher`);
+ *  - at most [MAX_POSTS_PER_MINUTE] POSTs per fixed 60 s window, in-process;
+ *  - messages longer than [MAX_MESSAGE_CHARS] are DROPPED, never truncated.
+ */
+object WebhookDispatchPolicy {
+
+    /** Payload message cap. Longer messages are dropped, never truncated. */
+    const val MAX_MESSAGE_CHARS = 8_000
+
+    /** Fixed-window in-process cap: at most this many POSTs per 60 s. */
+    const val MAX_POSTS_PER_MINUTE = 60
+
+    const val HTTPS_PREFIX = "https://"
+
+    /** Code-only log tokens: never a body, phone number, URL or secret. */
+    enum class Skip(val code: String) {
+        CONSENT_OR_GATEWAY_DISABLED("webhook_skipped_no_consent"),
+        URL_BLANK("webhook_skipped_no_url"),
+        URL_NOT_HTTPS("webhook_skipped_not_https"),
+        ARCHIVED("webhook_skipped_archived"),
+        MESSAGE_TOO_LONG("webhook_skipped_too_long"),
+        RATE_LIMITED("webhook_rate_limited"),
+    }
+
+    /**
+     * Static configuration gates, in the same order the pre-v0.41 code
+     * evaluated them: consent + gateway enabled, URL present, HTTPS only.
+     */
+    fun configurationSkip(hasConsentAndEnabled: Boolean, webhookUrl: String): Skip? = when {
+        !hasConsentAndEnabled -> Skip.CONSENT_OR_GATEWAY_DISABLED
+        webhookUrl.isBlank() -> Skip.URL_BLANK
+        !webhookUrl.startsWith(HTTPS_PREFIX) -> Skip.URL_NOT_HTTPS
+        else -> null
+    }
+
+    /**
+     * Per-message gates. [archived] is the app's HIDE/archive state for the
+     * message's thread — an archived conversation must not leave the phone.
+     */
+    fun eventSkip(archived: Boolean, messageLength: Int): Skip? = when {
+        archived -> Skip.ARCHIVED
+        messageLength > MAX_MESSAGE_CHARS -> Skip.MESSAGE_TOO_LONG
+        else -> null
+    }
+}
+
+/** Fixed rate-limit window. Kept file-private so the class default reads clearly. */
+private const val RATE_WINDOW_MS = 60_000L
+
+/**
+ * Fixed-window, in-process rate limiter (no persistence, no timer, no wakelock).
+ *
+ * A fixed window is enough for "don't hammer the receiver" and costs one
+ * synchronized compare — the cheap, battery-neutral choice the v0.41 contract
+ * asks for. The window opens on the first admitted post and resets when
+ * [windowMs] has elapsed; a backward clock jump also resets it rather than
+ * wedging the limiter shut.
+ */
+class PerMinuteRateLimiter(
+    private val maxPostsPerWindow: Int = WebhookDispatchPolicy.MAX_POSTS_PER_MINUTE,
+    private val windowMs: Long = RATE_WINDOW_MS,
+) {
+    private var windowStartMs: Long = 0L
+    private var postsInWindow: Int = 0
+
+    /** @return true when this post fits in the current window. */
+    @Synchronized
+    fun tryAcquire(nowMs: Long): Boolean {
+        if (nowMs - windowStartMs >= windowMs || nowMs < windowStartMs) {
+            windowStartMs = nowMs
+            postsInWindow = 0
+        }
+        if (postsInWindow >= maxPostsPerWindow) return false
+        postsInWindow++
+        return true
+    }
+}
+
+/**
+ * Wire payload for the signed local webhook.
+ *
+ * Additive-only: the receiver (GOD AI v0.41) accepts the historical keys
+ * unchanged and treats `archived` as a forward-compatible flag. This build only
+ * ever sends `archived=false` — archived threads are skipped before dispatch.
+ */
+object WebhookPayload {
+    fun build(sms: Sms, archived: Boolean): JSONObject = JSONObject().apply {
+        put("event", "sms_received")
+        put("sender", sms.sender)
+        put("message", sms.message)
+        put("timestamp", sms.date)
+        put("threadId", sms.threadId)
+        put("archived", archived)
+    }
+}

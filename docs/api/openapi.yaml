@@ -452,6 +452,9 @@ paths:
         - The configured URL must be **https://** (plain http is rejected by the app).
         - Fired only while gateway consent + gateway are enabled.
         - Fire-and-forget: 8s connect/read timeout; your status code is ignored.
+        - HIDE/archived conversations are never sent. Messages over 8000
+          characters and posts over 60/minute (per app process) are dropped,
+          never truncated/queued; recovery is the backup import, not retries.
 
         Signature verification (when a secret is set):
 
@@ -475,6 +478,7 @@ paths:
               message: "Your OTP code is 123456"
               timestamp: 1755900000000
               threadId: 12
+              archived: false
       responses:
         '200':
           description: Any 2xx is fine; the gateway ignores the response body.
@@ -664,7 +668,10 @@ components:
           description: Originating address.
         message:
           type: string
-          description: Message body.
+          maxLength: 8000
+          description: |
+            Message body. Messages longer than 8000 characters are dropped by
+            the app (never truncated).
         timestamp:
           type: integer
           format: int64
@@ -672,6 +679,12 @@ components:
         threadId:
           type: integer
           format: int64
+        archived:
+          type: boolean
+          description: |
+            Additive v0.41 field. Always `false` on the wire from current
+            builds: archived (HIDDEN) threads are skipped before dispatch.
+            Receivers should accept and ignore `true`.
 
     EveSendRequest:
       type: object
@@ -856,6 +869,10 @@ components:
             X-Timestamp = <unix millis as string>
             X-Signature = hex(HMAC_SHA256(secret, "<timestamp>.<raw-body>"))
             ```
+
+            Archived/HIDDEN conversations are never sent; over 8000-character
+            messages and posts beyond 60/minute are dropped locally (best
+            effort, no retry).
           requestBody:
             required: true
             content:
@@ -876,6 +893,7 @@ x-webhooks:
       message: "Your OTP code is 123456"
       timestamp: 1755900000000
       threadId: 12
+      archived: false
 
 x-cloud-backend-contract:
   description: |

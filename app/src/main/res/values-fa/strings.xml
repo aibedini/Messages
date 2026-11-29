@@ -781,4 +781,31 @@
     <string name="eve_err_parse">پاسخ نامعتبر از سرور</string>
     <string name="eve_session_expired">نشست شما منقضی شد؛ لطفاً دوباره وارد شوید</string>
     <string name="eve_load_failed">بارگذاری گفت‌وگو ممکن نشد</string>
+    <!-- ── v0.44 ردیف پیشنهاد GOD AI (افزودنی به پاسخ‌های سریع /cN) ── -->
+    <string name="ai_suggestions_section_title">GOD AI</string>
+    <string name="ai_suggestions_settings_intro">GOD AI می‌تواند بهترین پاسخ را برای گفت‌وگویی که باز کرده‌اید پیشنهاد دهد. پیشنهادها فقط وقتی گفت‌وگو باز است دریافت می‌شوند و هیچ کاری در پس‌زمینه انجام نمی‌شود.</string>
+    <string name="ai_suggestions_settings_enable">فعال کردن پیشنهاد پاسخ</string>
+    <string name="ai_suggestions_settings_enable_hint">یک ردیف «پیشنهاد GOD AI» بالای کادر پیام نشان می‌دهد. با زدن هر پیشنهاد همان لحظه ارسال می‌شود؛ همین لمس تأیید شماست و هیچ پیامی خودکار ارسال نمی‌شود.</string>
+    <string name="ai_suggestions_settings_base_url">آدرس سرور</string>
+    <string name="ai_suggestions_settings_base_url_hint">باید با https:// شروع شود. مسیر api/v1 به‌صورت خودکار اضافه می‌شود.</string>
+    <string name="ai_suggestions_settings_token">توکن دسترسی</string>
+    <string name="ai_suggestions_settings_token_saved">یک توکن روی این دستگاه ذخیره شده است. برای نگه‌داشتن آن، فیلد را خالی بگذارید.</string>
+    <string name="ai_suggestions_settings_token_hint">توکن صادرشده برای این گوشی. به‌صورت رمزنگاری‌شده ذخیره می‌شود و هرگز در گزارش‌ها نمی‌آید.</string>
+    <string name="ai_suggestions_settings_save">ذخیره</string>
+    <string name="ai_suggestions_settings_test">تست اتصال</string>
+    <string name="ai_suggestions_settings_invalid_url">آدرس سرور باید یک نشانی معتبر https:// باشد</string>
+    <string name="ai_suggestions_settings_saved">تنظیمات GOD AI ذخیره شد</string>
+    <string name="ai_suggestions_settings_configured">تنظیم شده — پیشنهادها داخل گفت‌وگو بارگذاری می‌شوند</string>
+    <string name="ai_suggestions_settings_not_configured">تنظیم نشده — آن را فعال کنید و یک توکن و آدرس https ذخیره کنید</string>
+    <string name="ai_suggestions_settings_test_running">در حال بررسی…</string>
+    <string name="ai_suggestions_settings_test_ok">سرور در دسترس است و توکن پذیرفته شد</string>
+    <string name="ai_suggestions_settings_test_unauthorized">سرور در دسترس است اما توکن رد شد</string>
+    <string name="ai_suggestions_settings_test_not_configured">ابتدا آدرس https و توکن را ذخیره کنید</string>
+    <string name="ai_suggestions_settings_test_network">اتصال به سرور برقرار نشد</string>
+    <string name="ai_suggestions_settings_test_unexpected">پاسخ سرور غیرمنتظره بود (HTTP %1$d)</string>
+    <string name="ai_suggestions_settings_test_note">این تست برای یک شماره آزمایشی رزروشده از سرور پیشنهاد می‌خواهد؛ پیامی ارسال نمی‌کند و هیچ داده‌ای از گفت‌وگو نمی‌فرستد.</string>
+    <string name="ai_suggestions_row_label">پیشنهاد GOD AI</string>
+    <string name="ai_suggestions_row_refresh">به‌روزرسانی پیشنهاد</string>
+    <string name="ai_suggestions_row_card_badge">همراه با کارت بانکی</string>
+    <string name="ai_suggestions_sent">پیشنهاد GOD AI ارسال شد</string>
 </resources>

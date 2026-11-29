@@ -61,7 +61,7 @@ On every received SMS the app POSTs to your configured **HTTPS** URL:
 
 ```json
 { "event": "sms_received", "sender": "+98...", "message": "...",
-  "timestamp": 1755900000000, "threadId": 12 }
+  "timestamp": 1755900000000, "threadId": 12, "archived": false }
 ```
 
 With a secret configured, verify authenticity:
@@ -70,6 +70,11 @@ With a secret configured, verify authenticity:
 X-Timestamp = <unix-millis-string>
 X-Signature = hex( HMAC_SHA256(secret, "<timestamp>.<raw-body>") )
 ```
+
+Archived/HIDDEN conversations are never sent. Messages over 8000 characters and
+posts beyond 60/minute are dropped locally — fire-and-forget, no retry; recovery
+is the SMS backup import, not this hook. `archived` is additive and always
+`false` on the wire from current builds.
 
 ### Cloud backend contract (app → backend)
 
