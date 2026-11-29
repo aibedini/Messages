@@ -785,7 +785,7 @@
     <string name="ai_suggestions_section_title">GOD AI</string>
     <string name="ai_suggestions_settings_intro">GOD AI می‌تواند بهترین پاسخ را برای گفت‌وگویی که باز کرده‌اید پیشنهاد دهد. پیشنهادها فقط وقتی گفت‌وگو باز است دریافت می‌شوند و هیچ کاری در پس‌زمینه انجام نمی‌شود.</string>
     <string name="ai_suggestions_settings_enable">فعال کردن پیشنهاد پاسخ</string>
-    <string name="ai_suggestions_settings_enable_hint">یک ردیف «پیشنهاد GOD AI» بالای کادر پیام نشان می‌دهد. با زدن هر پیشنهاد همان لحظه ارسال می‌شود؛ همین لمس تأیید شماست و هیچ پیامی خودکار ارسال نمی‌شود.</string>
+    <string name="ai_suggestions_settings_enable_hint">یک کارت «پیشنهاد GOD AI» بالای کادر پیام نشان می‌دهد؛ متن کامل پیشنهاد خوانا است و دو دکمه دارد: «ارسال» متن را می‌فرستد و «ویرایش» متن را در کادر پاسخ می‌گذارد. هیچ پیامی خودکار ارسال نمی‌شود.</string>
     <string name="ai_suggestions_settings_base_url">آدرس سرور</string>
     <string name="ai_suggestions_settings_base_url_hint">آدرس سرور GOD AI شما. باید با https:// شروع شود؛ مسیر api/v1 به‌صورت خودکار اضافه می‌شود.</string>
     <string name="ai_suggestions_settings_base_url_placeholder">https://your-server.example.com/god-app</string>
@@ -818,4 +818,6 @@
     <string name="ai_suggestions_row_refresh">به‌روزرسانی پیشنهاد</string>
     <string name="ai_suggestions_row_card_badge">همراه با کارت بانکی</string>
     <string name="ai_suggestions_sent">پیشنهاد GOD AI ارسال شد</string>
+    <string name="ai_suggestions_send_action">ارسال</string>
+    <string name="ai_suggestions_edit_action">ویرایش</string>
 </resources>

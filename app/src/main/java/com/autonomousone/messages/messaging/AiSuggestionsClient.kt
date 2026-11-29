@@ -23,7 +23,10 @@ class AiSuggestionsException(val code: String) : Exception(code)
  *
  * Contract (see `docs/ai-quick-suggestions.md`):
  * - `POST <base>/api/v1/app/suggestions` with `Authorization: Bearer <token>`,
- *   body `{"phone": "...", "last_message_id"?}` -> 200 one suggestion.
+ *   body `{"phone": "...", "last_message_id"?, "last_inbound"?, "last_outbound"?}`
+ *   -> 200 one suggestion. The optional inbound/outbound bodies are the phone's local
+ *   thread context (v0.45b): GOD AI's SMS import can lag the handset, so the server
+ *   takes the on-screen conversation as the authority for the suggested reply.
  * - `POST <base>/api/v1/app/suggestions/{id}/sent` with the same bearer, empty body —
  *   fire-and-forget feedback that marks the suggested card as used today.
  *
@@ -47,7 +50,12 @@ object AiSuggestionsClient {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
-     * Fetches suggestions for [phone], using [lastMessageId] only as a staleness hint.
+     * Fetches suggestions for [phone].
+     *
+     * [lastMessageId] is an optional staleness hint (newest inbound provider id).
+     * [lastInbound]/[lastOutbound] are the phone's own newest inbound/outbound SMS
+     * bodies (v0.45b); sending them lets the server answer from what is actually in
+     * the open thread even while GOD AI's SMS import lags the handset.
      *
      * @return success with ONLY sendable suggestions (needs_human rows are dropped), or
      * failure with a quiet [AiSuggestionsException]. Never throws.
@@ -55,7 +63,9 @@ object AiSuggestionsClient {
     suspend fun fetch(
         context: Context,
         phone: String,
-        lastMessageId: Long? = null
+        lastMessageId: Long? = null,
+        lastInbound: String? = null,
+        lastOutbound: String? = null
     ): Result<List<AiSuggestion>> = withContext(Dispatchers.IO) {
         try {
             val prefs = AiSuggestionsPreferences(context.applicationContext)
@@ -72,13 +82,20 @@ object AiSuggestionsClient {
             var response = postJson(
                 url = url,
                 bearer = config.token,
-                body = AiSuggestionsProtocol.buildSuggestionsBody(phone, hint)
+                body = AiSuggestionsProtocol.buildSuggestionsBody(
+                    phone = phone,
+                    lastMessageId = hint,
+                    lastInbound = lastInbound,
+                    lastOutbound = lastOutbound
+                )
             )
 
-            // Tolerant optional-hint negotiation: if the backend's last_message_id has a
-            // different JSON type, it answers 400. One retry WITHOUT the optional hint keeps
-            // the feature alive either way — the backend resolves the newest inbound itself.
-            if (response.status == 400 && hint != null) {
+            // Tolerant optional-field negotiation: an older backend can reject an optional
+            // field it does not know with 400. One retry with the REQUIRED field only keeps
+            // the feature alive — the backend then resolves the newest inbound itself.
+            if (response.status == 400 &&
+                (hint != null || !lastInbound.isNullOrBlank() || !lastOutbound.isNullOrBlank())
+            ) {
                 response = postJson(
                     url = url,
                     bearer = config.token,

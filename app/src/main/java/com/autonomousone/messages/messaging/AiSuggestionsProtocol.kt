@@ -106,6 +106,18 @@ object AiSuggestionsProtocol {
     const val SMS_TYPE_INBOX = 1
 
     /**
+     * `Telephony.Sms.MESSAGE_TYPE_SENT` (outbound) without importing Android Telephony.
+     * v0.45b: used to pick the phone's newest outbound body as local thread context.
+     */
+    const val SMS_TYPE_SENT = 2
+
+    /**
+     * Backend cap for each local-context string (`last_inbound`/`last_outbound`): 2000
+     * characters. A longer body is clipped here so a hint can never turn into a 400.
+     */
+    const val MAX_CONTEXT_CHARS = 2000
+
+    /**
      * Trims and drops trailing slashes. A blank value stays blank — there is no
      * prefilled server address any more (v0.45 owner feedback). Callers that need a
      * usable URL must check [isHttpsBaseUrl] first, which a blank value fails.
@@ -158,15 +170,40 @@ object AiSuggestionsProtocol {
         URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
 
     /**
-     * Request body for `POST .../suggestions`: the phone is the ONLY content datum
-     * sent. `last_message_id` is an optional staleness hint (string form, matching the
-     * backend's external message id) and is omitted when unknown.
+     * Request body for `POST .../suggestions`.
+     *
+     * [phone] is required. Every other field is an optional hint and is omitted when
+     * unknown/blank:
+     *  - [lastMessageId]: provider message id (string form) of the newest inbound;
+     *  - [lastInbound]/[lastOutbound]: the phone's own newest inbound/outbound SMS
+     *    bodies (v0.45b). GOD AI's SMS import can lag the handset, so the server uses
+     *    this local thread context as the authority for the reply when present — a bare
+     *    «بله» after our renewal prompt must get the renewal/payment-card reply, not a
+     *    thank-you built from a stale imported inbound.
+     *
+     * Both context strings are trimmed and clipped to [MAX_CONTEXT_CHARS], matching the
+     * backend's 2000-character cap, so a very long SMS cannot turn a hint into a 400.
      */
-    fun buildSuggestionsBody(phone: String, lastMessageId: String?): String =
+    fun buildSuggestionsBody(
+        phone: String,
+        lastMessageId: String?,
+        lastInbound: String? = null,
+        lastOutbound: String? = null
+    ): String =
         JSONObject().apply {
             put("phone", phone)
             if (!lastMessageId.isNullOrBlank()) put("last_message_id", lastMessageId)
+            localContextText(lastInbound)?.let { put("last_inbound", it) }
+            localContextText(lastOutbound)?.let { put("last_outbound", it) }
         }.toString()
+
+    /**
+     * Normalises one local-context string for the request body: trimmed, clipped to
+     * [MAX_CONTEXT_CHARS], and null when blank (blank means "not known" and is never
+     * sent). Pure/JVM so the exact rule is unit-tested.
+     */
+    fun localContextText(raw: String?): String? =
+        raw?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_CONTEXT_CHARS)
 
     /**
      * Tolerant response mapping. The contract returns ONE suggestion object, but this

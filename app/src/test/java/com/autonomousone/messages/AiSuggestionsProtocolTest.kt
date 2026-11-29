@@ -23,7 +23,9 @@ import org.junit.Test
  * - tolerant JSON mapping (single object AND envelope; card + needs_human),
  * - "configured" detection (enabled + token + https),
  * - token/message-text redaction (a secret must never be printable),
- * - encrypted-cache payload round-trip with strict conversation keying.
+ * - encrypted-cache payload round-trip with strict conversation keying,
+ * - v0.45b local thread context: optional `last_inbound`/`last_outbound` bodies are
+ *   trimmed/capped and sent only when known (fixes stale-import card suggestions).
  *
  * No network, no Android runtime: the HTTP call itself is kept thin in
  * `AiSuggestionsClient` and is not exercised here.
@@ -127,6 +129,58 @@ class AiSuggestionsProtocolTest {
             AiSuggestionsProtocol.buildSuggestionsBody("+989991716454", "12345")
         )
         assertEquals("12345", body.getString("last_message_id"))
+    }
+
+    @Test
+    fun `body omits blank local thread context`() {
+        val body = JSONObject(
+            AiSuggestionsProtocol.buildSuggestionsBody(
+                phone = "+989991716454",
+                lastMessageId = null,
+                lastInbound = null,
+                lastOutbound = "   "
+            )
+        )
+        assertFalse(body.has("last_inbound"))
+        assertFalse(body.has("last_outbound"))
+        assertFalse(body.has("last_message_id"))
+    }
+
+    @Test
+    fun `body carries the phone's newest inbound and outbound text`() {
+        // v0.45b owner bug: GOD AI's import lagged the handset, so the server answered
+        // from a stale «ممنون» instead of the «بله» that was actually on the phone after
+        // our renewal prompt. The local thread context is what fixes that.
+        val body = JSONObject(
+            AiSuggestionsProtocol.buildSuggestionsBody(
+                phone = "+989991716454",
+                lastMessageId = "12345",
+                lastInbound = "  بله  ",
+                lastOutbound = "حجم p357-09224727960 رو به اتمامه تمدید می‌فرماید؟"
+            )
+        )
+        assertEquals("+989991716454", body.getString("phone"))
+        assertEquals("12345", body.getString("last_message_id"))
+        assertEquals("بله", body.getString("last_inbound"))
+        assertEquals(
+            "حجم p357-09224727960 رو به اتمامه تمدید می‌فرماید؟",
+            body.getString("last_outbound")
+        )
+    }
+
+    @Test
+    fun `local context is trimmed and clipped to the backend 2000 character cap`() {
+        assertEquals(2000, AiSuggestionsProtocol.MAX_CONTEXT_CHARS)
+        assertNull(AiSuggestionsProtocol.localContextText("   "))
+        assertNull(AiSuggestionsProtocol.localContextText(null))
+        assertEquals("سلام", AiSuggestionsProtocol.localContextText(" سلام "))
+        assertEquals(
+            AiSuggestionsProtocol.MAX_CONTEXT_CHARS,
+            AiSuggestionsProtocol.localContextText("x".repeat(5_000))!!.length
+        )
+        // The SMS type constants mirror Telephony.Sms values without importing Android.
+        assertEquals(1, AiSuggestionsProtocol.SMS_TYPE_INBOX)
+        assertEquals(2, AiSuggestionsProtocol.SMS_TYPE_SENT)
     }
 
     // ── response mapping ──────────────────────────────────────────────────────

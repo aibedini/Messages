@@ -1,12 +1,12 @@
-# GOD AI quick suggestions in the Messages app — v0.44 (settings UX revised in v0.45)
+# GOD AI quick suggestions in the Messages app — v0.44 (settings UX v0.45, full-text preview + local context v0.45b)
 
 Feature ID: `app-suggestion-chips` (Android side of GOD AI's
 `POST /api/v1/app/suggestions`). Contract source:
 `god-ai/docs/delivery/v044-app-quick-suggestions.md` §Android.
 
-Status: implemented in the current app build (**versionName 3.11.4,
-versionCode 162**, branch `feature/xr-ga-008-ai-device`). Additive only: the
-existing `/cN` quick replies and notification quick-reply actions are untouched.
+Status: implemented in the current app build (**versionName 3.11.21**,
+branch `release/ai-quick-suggestions-v3.11.20`). Additive only: the existing
+`/cN` quick replies and notification quick-reply actions are untouched.
 This document is the app-side source of truth for the feature.
 
 ---
@@ -14,31 +14,43 @@ This document is the app-side source of truth for the feature.
 ## 1. What the operator sees
 
 When the feature is configured **and** the open conversation has at least one
-inbound (received) SMS, a compact row appears above the message composer:
+inbound (received) SMS, a preview appears above the message composer:
 
 ```
-پیشنهاد GOD AI  [↻]  [ به‌روزرسانی اشتراک … ] [💳 کارت اعتباری …]
+پیشنهاد GOD AI  [↻]
+┌──────────────────────────────────────────────────────────────┐
+│ 💳 همراه با کارت بانکی                                        │
+│ مشتری گرامی، برای تمدید اشتراک مبلغ … را به کارت … واریز کنید │
+│                                      [ ویرایش ]  [ ارسال ]   │
+└──────────────────────────────────────────────────────────────┘
 ```
 
 * label: «پیشنهاد GOD AI» (English: "GOD AI suggestion");
 * a refresh icon (or a small spinner while a fetch is in flight);
-* one tappable suggestion chip per returned suggestion: the reply text excerpt
-  (max 40 characters, direction resolved by the platform bidi algorithm, so a
-  Persian body renders RTL inside an otherwise-English UI and vice versa);
-* a small card icon when the backend attached a bank card to the suggestion.
-  The badge says only that a card is included — the masked digits stay in the
-  suggestion data class (`cardMasked`) and are not painted in the chip.
+* ONE full-width card per returned suggestion showing the **COMPLETE** reply
+  text, wrapped across as many lines as it needs. There is no `maxLines`, no
+  ellipsis and no horizontal scrolling (v0.45b owner feedback: the old one-line
+  chip clipped the reply so it could not be read before sending). The text uses
+  the same content-aware RTL/LTR style as the chat bubbles, so a Persian reply
+  starts at the right and reads correctly even in an English UI;
+* a card badge («همراه با کارت بانکی» / "Includes bank card") when the backend
+  attached a bank card. The badge says only that a card is included — the masked
+  digits stay in the suggestion data class (`cardMasked`) and are not painted;
+* exactly two explicit actions:
+  * **«ارسال» / Send** — send the FULL text immediately through the conversation
+    screen's existing `ConversationViewModel.sendMessage(threadId, phone, message)`
+    path (the same optimistic-bubble, delayed-send, SIM-preference and segment
+    machinery the Send button uses; no SMS logic is duplicated in the AI row).
+    After the send the app POSTs the suggestion id to `.../sent`
+    (fire-and-forget), shows the snackbar «پیشنهاد GOD AI ارسال شد», and dismisses
+    that card for the current inbound;
+  * **«ویرایش» / Edit** — copy the FULL text into the composer and dismiss only
+    that card. Nothing is sent; the operator can edit/re-read and then use the
+    normal Send button.
 
-**Tapping a chip sends the FULL text immediately** through the conversation
-screen's existing `ConversationViewModel.sendMessage(threadId, phone, message)`
-path — the same optimistic-bubble, delayed-send, SIM-preference and segment
-machinery the Send button uses. No SMS logic is duplicated in the AI row. After
-the send, the app POSTs the suggestion id to `.../sent` (fire-and-forget) and
-shows the snackbar «پیشنهاد GOD AI ارسال شد». The tapped chip disappears and is
-not offered again for the same inbound message until the newest inbound changes
-or the user refreshes.
-
-There is **no long-press** action in this build; the chip is send-only.
+A sent/edited suggestion is not offered again for the same inbound message until
+the newest inbound changes or the user refreshes. There is **no long-press**
+action; the card is send/edit only.
 
 ## 2. Human approval, not automation
 
@@ -50,9 +62,14 @@ GOD AI remains human-in-the-loop. The app:
   reported by the normal bubble/status UI;
 * drops any suggestion with `needs_human = true` (GOD AI itself abstained):
   `AiSuggestionsProtocol.sendable()` filters those rows so they can never be
-  shown as a one-tap reply.
+  shown as a one-tap reply;
+* never requests or shows a suggestion for a **LOCAL_ONLY** conversation
+  (OTP/bank/user-blacklisted, ADR-006): the conversation screen re-uses the same
+  `ThreadLocalOnlyPolicy` firewall verdict that hides the in-thread suggestion
+  slot, so neither the phone context nor the two newest bodies are sent for such
+  a thread.
 
-The tap is the approval. Nothing leaves the phone until then.
+The explicit «ارسال» tap is the approval. Nothing leaves the phone until then.
 
 ## 3. What leaves the phone, and when
 
@@ -65,12 +82,17 @@ is composed/visible:
 
 | Request | Body | When |
 |---|---|---|
-| `POST <base>/api/v1/app/suggestions` | `{"phone": "<conversation number>", "last_message_id": "<newest inbound id>"}` — the id is optional and omitted when unknown | screen opened, newest inbound changed, or refresh tapped — after an 800 ms debounce |
+| `POST <base>/api/v1/app/suggestions` | `{"phone": "<conversation number>", "last_message_id": "<newest inbound id>", "last_inbound": "<newest inbound body>", "last_outbound": "<newest outbound body>"}` — all but `phone` are optional and omitted when unknown/blank; the two bodies are trimmed and capped at 2000 characters | screen opened, newest inbound/outbound changed, or refresh tapped — after an 800 ms debounce |
 | `POST <base>/api/v1/app/suggestions/{id}/sent` | empty body | once per human tap, after the SMS send call |
 
 What is sent: **the phone number of the open conversation** (the backend needs
-it to resolve the SMS conversation) plus the optional provider message id. No
-message body, no contact name, no token in the body, no device identifiers.
+it to resolve the SMS conversation), the optional provider message id, and — since
+v0.45b — the two newest SMS bodies already visible on this screen
+(`last_inbound`/`last_outbound`). Those bodies are what make the suggestion match
+the handset even when GOD AI's SMS import lags it: a bare «بله» after our renewal
+prompt must get the renewal/payment-card reply, not a thank-you built from a stale
+imported inbound. Nothing else is sent: no contact name, no other conversation,
+no token in the body, no device identifiers.
 
 Request metadata also leaves (IP address, TLS). **Never sent:** other
 conversations, SMS bodies, attachments, the bearer token (it is only in the
@@ -157,13 +179,18 @@ The settings section states this unambiguously with a chip — «فعال و آ�
 * Suggestions are per-inbound-message; there is no proactive suggestion for a
   conversation whose last message is outbound (nothing to reply to).
 * The optional `last_message_id` hint is sent in string form (the backend's
-  external message id). If the backend expects a different JSON type and answers
-  `400`, the client retries once **without** the hint; the backend then resolves
-  the newest inbound itself.
-* A tapped suggestion is hidden locally for that inbound; a manual refresh can
-  bring it back if the backend still returns it.
-* Two-segment (`segments > 1`) suggestions are shown as one chip but consume two
-  SMS segments when sent — the normal composer segment accounting still applies.
+  external message id). If the backend rejects an optional field with `400`
+  (older deployment), the client retries once with `phone` only; the backend then
+  resolves the newest inbound itself and the feature still works, just without the
+  local-context correction.
+* The local-context bodies are capped at 2000 characters each (the backend
+  contract) — long enough for any real SMS; a longer body is clipped, never
+  rejected.
+* A sent/edited suggestion is hidden locally for that inbound; a manual refresh
+  can bring it back if the backend still returns it.
+* Two-segment (`segments > 1`) suggestions are shown as one full-text card but
+  consume two SMS segments when sent — the normal composer segment accounting
+  still applies.
 * Debug builds are debug-signed; a release install needs the real release
   keystore. No device install/uninstall is performed by the build step.
 * Single backend replica caveat (rate limiting and the suggestion TTL cache are
@@ -177,7 +204,7 @@ The settings section states this unambiguously with a chip — «فعال و آ�
 | `messaging/AiSuggestionsPreferences.kt` | SharedPreferences settings, Keystore-encrypted token/cache, `isConfigured` (no decrypt) |
 | `messaging/AiSuggestionsClient.kt` | `HttpURLConnection` fetch/feedback/probe (`POST /api/v1/app/probe`, empty `{}` body), IO dispatcher, timeouts, class-only logs, quiet failures |
 | `ui/screens/SettingsScreen.kt` | «GOD AI» settings section: switch, user-typed URL, masked saved-token state + change/remove, Save, Test connection, configured chip and probe status banner |
-| `ui/screens/ConversationScreen.kt` | debounced fetch + chip row + tap-to-send via the existing ViewModel send path + feedback + snackbar |
+| `ui/screens/ConversationScreen.kt` | debounced fetch (with the phone's newest inbound/outbound bodies as local thread context) + full-width wrapped preview card + «ارسال» via the existing ViewModel send path + feedback + snackbar + «ویرایش» fills the composer without sending |
 | `res/values/strings.xml`, `res/values-fa/strings.xml` | fa + en strings (RTL-safe) |
 | `app/src/test/java/com/autonomousone/messages/AiSuggestionsProtocolTest.kt` | JVM unit tests (URL/JSON/config/redaction/cache + probe URL and status mapping + blank-URL rule) |
 

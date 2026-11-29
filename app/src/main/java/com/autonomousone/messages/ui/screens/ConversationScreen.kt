@@ -1387,26 +1387,51 @@ fun ConversationScreen(
                 }
             }
 
-            // ── v0.44: GOD AI suggestion chips ─────────────────────────────
+            // ── v0.44/v0.45b: GOD AI reply suggestion ──────────────────────
             //
-            // Additive to the /cN quick replies above (which are untouched). The row
-            // exists only when ALL of these hold:
+            // Additive to the /cN quick replies below (which are untouched). The
+            // preview exists only when ALL of these hold:
             //   * Settings → GOD AI is configured (enabled + token + https URL),
             //   * this conversation has a newest INBOUND message to reply to,
             //   * a suggestion was fetched (or is cached from a previous fetch).
             //
             // Human-in-the-loop: fetching is read-only and only runs while this screen
-            // is composed (debounced); the ONLY action is a tap, which sends the full
-            // text through the SAME ViewModel send path as the Send button. Nothing is
-            // ever sent automatically and nothing polls in the background.
+            // is composed (debounced). Each suggestion is a FULL-WIDTH card whose whole
+            // reply text is wrapped and readable (v0.45b: the old one-line chip clipped
+            // it, so the operator could not read what would be sent). Exactly two
+            // actions: «ارسال» sends the full text through the SAME ViewModel send path
+            // as the Send button, «ویرایش» only fills the composer and sends nothing.
+            // Nothing is ever sent automatically and nothing polls in the background.
             val aiPrefs = remember { AiSuggestionsPreferences(context) }
             val aiConfigured = remember { aiPrefs.isConfigured }
-            val aiNewestInboundId by remember {
+            // The phone's OWN newest thread context (v0.45b). GOD AI's SMS import can
+            // lag the handset, so these two bodies are the authority for the server's
+            // intent selection: a bare «بله» after our renewal prompt gets the renewal
+            // card reply even while the imported conversation still ends with «ممنون».
+            val aiNewestInbound by remember {
                 derivedStateOf {
-                    messages.lastOrNull { it.type == AiSuggestionsProtocol.SMS_TYPE_INBOX }?.id
+                    messages.lastOrNull { it.type == AiSuggestionsProtocol.SMS_TYPE_INBOX }
                 }
             }
-            val aiInboundId = aiNewestInboundId
+            val aiNewestOutbound by remember {
+                derivedStateOf {
+                    messages.lastOrNull { it.type == AiSuggestionsProtocol.SMS_TYPE_SENT }
+                }
+            }
+            val aiInboundId = aiNewestInbound?.id
+            val aiInboundBody = aiNewestInbound?.message
+            val aiOutboundBody = aiNewestOutbound?.message
+            // ADR-006 firewall: an OTP/bank/user-blacklisted conversation is LOCAL_ONLY and its
+            // text must never leave the device. v0.45b now sends the newest bodies as context,
+            // so this preview re-uses the SAME policy that hides the in-thread suggestion slot:
+            // no fetch, no row, no bodies (fail closed).
+            val aiThreadLocalOnly = aiNewestInbound?.let { newest ->
+                ThreadLocalOnlyPolicy.isLocalOnly(
+                    sender = newest.sender,
+                    body = newest.message,
+                    prefs = suggestionPrivacyPrefs
+                )
+            } ?: false
             var aiSuggestions by remember {
                 mutableStateOf<List<AiSuggestion>>(emptyList())
             }
@@ -1419,8 +1444,10 @@ fun ConversationScreen(
 
             // Instant paint from the encrypted last-suggestion cache (same conversation +
             // same newest inbound only). IO: the cache is Keystore-encrypted.
-            LaunchedEffect(aiConfigured, aiInboundId, recipientPhone) {
-                val cached = if (!aiConfigured || aiInboundId == null || recipientPhone.isBlank()) {
+            LaunchedEffect(aiConfigured, aiInboundId, aiThreadLocalOnly, recipientPhone) {
+                val cached = if (!aiConfigured || aiInboundId == null ||
+                    aiThreadLocalOnly || recipientPhone.isBlank()
+                ) {
                     emptyList()
                 } else {
                     withContext(Dispatchers.IO) { aiPrefs.cachedFor(recipientPhone, aiInboundId) }
@@ -1428,12 +1455,23 @@ fun ConversationScreen(
                 aiSuggestions = cached.filterNot { it.id in aiDismissedIds }
             }
 
-            // Debounced live fetch: keyed on the newest inbound id, so a burst of
-            // arrivals re-arms the 800 ms quiet window and cancels the previous fetch.
-            // A failure simply leaves the row hidden/previous cached chips — the
-            // conversation itself is never blocked or interrupted.
-            LaunchedEffect(aiConfigured, aiInboundId, aiRefreshTick, recipientPhone) {
-                if (!aiConfigured || aiInboundId == null || recipientPhone.isBlank()) {
+            // Debounced live fetch: keyed on the newest inbound id AND the phone's own
+            // newest inbound/outbound bodies, so a new arrival or our own just-sent
+            // message re-arms the 800 ms quiet window and cancels the previous fetch.
+            // A failure simply leaves the current cards in place — the conversation is
+            // never blocked or interrupted.
+            LaunchedEffect(
+                aiConfigured,
+                aiInboundId,
+                aiInboundBody,
+                aiOutboundBody,
+                aiThreadLocalOnly,
+                aiRefreshTick,
+                recipientPhone
+            ) {
+                if (!aiConfigured || aiInboundId == null ||
+                    aiThreadLocalOnly || recipientPhone.isBlank()
+                ) {
                     aiLoading = false
                 } else {
                     delay(800)
@@ -1441,7 +1479,9 @@ fun ConversationScreen(
                     val result = AiSuggestionsClient.fetch(
                         context = context.applicationContext,
                         phone = recipientPhone,
-                        lastMessageId = aiInboundId
+                        lastMessageId = aiInboundId,
+                        lastInbound = aiInboundBody,
+                        lastOutbound = aiOutboundBody
                     )
                     aiLoading = false
                     result.onSuccess { fetched ->
@@ -1452,101 +1492,92 @@ fun ConversationScreen(
                 }
             }
 
-            if (aiConfigured && aiSuggestions.isNotEmpty()) {
-                Row(
+            if (aiConfigured && !aiThreadLocalOnly && aiSuggestions.isNotEmpty()) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp, top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.ai_suggestions_row_label),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1
-                    )
-                    if (aiLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp)
-                                .size(13.dp),
-                            strokeWidth = 1.5.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else {
-                        IconButton(
-                            onClick = { aiRefreshTick++ },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = stringResource(R.string.ai_suggestions_row_refresh),
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
                     Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        aiSuggestions.forEach { suggestion ->
-                            SuggestionChip(
-                                onClick = {
-                                    val destination =
-                                        if (recipientPhone.isNotBlank()) recipientPhone else phone
-                                    if (destination.isNotBlank()) {
-                                        // THE existing send path — no SMS logic is duplicated
-                                        // here. The tap is the human approval.
-                                        viewModel.sendMessage(
-                                            threadId = threadId,
-                                            phone = destination,
-                                            message = suggestion.text
-                                        )
-                                        // Card-rotation feedback AFTER the send; best-effort.
-                                        AiSuggestionsClient.feedback(
-                                            context = context.applicationContext,
-                                            suggestionId = suggestion.id
-                                        )
-                                        aiDismissedIds = aiDismissedIds + suggestion.id
-                                        aiSuggestions =
-                                            aiSuggestions.filterNot { it.id == suggestion.id }
-                                        screenScope.launch {
-                                            runCatching {
-                                                withTimeoutOrNull(1_000) {
-                                                    listState.animateScrollToItem(0)
-                                                }
+                        Text(
+                            text = stringResource(R.string.ai_suggestions_row_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1
+                        )
+                        if (aiLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp)
+                                    .size(13.dp),
+                                strokeWidth = 1.5.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            IconButton(
+                                onClick = { aiRefreshTick++ },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = stringResource(R.string.ai_suggestions_row_refresh),
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    // ONE full-width card per suggestion: the COMPLETE reply is wrapped
+                    // and readable (no maxLines, no ellipsis, no horizontal scrolling),
+                    // so the operator can review it before choosing «ارسال» or «ویرایش».
+                    aiSuggestions.forEach { suggestion ->
+                        AiSuggestionPreviewCard(
+                            suggestion = suggestion,
+                            onSend = {
+                                val destination =
+                                    if (recipientPhone.isNotBlank()) recipientPhone else phone
+                                if (destination.isNotBlank()) {
+                                    // THE existing send path — no SMS logic is duplicated
+                                    // here. The explicit «ارسال» button is the approval.
+                                    viewModel.sendMessage(
+                                        threadId = threadId,
+                                        phone = destination,
+                                        message = suggestion.text
+                                    )
+                                    // Card-rotation feedback AFTER the send; best-effort.
+                                    AiSuggestionsClient.feedback(
+                                        context = context.applicationContext,
+                                        suggestionId = suggestion.id
+                                    )
+                                    aiDismissedIds = aiDismissedIds + suggestion.id
+                                    aiSuggestions =
+                                        aiSuggestions.filterNot { it.id == suggestion.id }
+                                    screenScope.launch {
+                                        runCatching {
+                                            withTimeoutOrNull(1_000) {
+                                                listState.animateScrollToItem(0)
                                             }
                                         }
-                                        screenScope.launch {
-                                            snackbarHostState.showSnackbar(aiSentMessage)
-                                        }
                                     }
-                                },
-                                label = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (suggestion.cardMasked != null) {
-                                            Icon(
-                                                imageVector = Icons.Default.CreditCard,
-                                                contentDescription = stringResource(
-                                                    R.string.ai_suggestions_row_card_badge
-                                                ),
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                        }
-                                        Text(
-                                            text = suggestion.text.take(40),
-                                            maxLines = 1
-                                        )
+                                    screenScope.launch {
+                                        snackbarHostState.showSnackbar(aiSentMessage)
                                     }
                                 }
-                            )
-                        }
+                            },
+                            // «ویرایش»: copy the FULL text into the composer and dismiss
+                            // only this card. Nothing is sent here — the operator edits,
+                            // re-reads, then uses the normal Send button.
+                            onEdit = {
+                                message = suggestion.text
+                                aiDismissedIds = aiDismissedIds + suggestion.id
+                                aiSuggestions = aiSuggestions.filterNot { it.id == suggestion.id }
+                            }
+                        )
                     }
                 }
             }
@@ -2513,3 +2544,86 @@ private fun QuietConversationSkeleton() {
         }
     }
 }
+
+/**
+ * v0.45b: one FULL-WIDTH GOD AI suggestion preview above the composer.
+ *
+ * The old one-line `SuggestionChip` showed `text.take(40)` with `maxLines = 1`, so
+ * the operator could not read what was about to be sent (clipped text). This card
+ * wraps the COMPLETE text (no maxLines, no ellipsis, no horizontal scroll) and offers
+ * exactly two explicit actions:
+ *  - «ارسال»: send the full text through the existing ViewModel send path;
+ *  - «ویرایش»: copy the full text into the composer, send nothing.
+ *
+ * The text uses the same content-aware RTL/LTR style as the chat bubbles, so a
+ * Persian reply starts at the right and reads correctly even in an English UI. The
+ * card badge says only that a card is included — the masked digits stay in the data
+ * class and are never painted.
+ */
+@Composable
+private fun AiSuggestionPreviewCard(
+    suggestion: AiSuggestion,
+    onSend: () -> Unit,
+    onEdit: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        tonalElevation = 1.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            if (suggestion.cardMasked != null) {
+                Row(
+                    modifier = Modifier.padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CreditCard,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.ai_suggestions_row_card_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            Text(
+                text = suggestion.text,
+                style = contentAwareTextStyle(
+                    suggestion.text,
+                    MaterialTheme.typography.bodyLarge
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onEdit) {
+                    Text(stringResource(R.string.ai_suggestions_edit_action))
+                }
+                Button(
+                    onClick = onSend,
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
+                ) {
+                    Text(stringResource(R.string.ai_suggestions_send_action))
+                }
+            }
+        }
+    }
+}
+

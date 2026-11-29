@@ -792,7 +792,7 @@
     <string name="ai_suggestions_section_title">GOD AI</string>
     <string name="ai_suggestions_settings_intro">GOD AI can suggest the best reply for the conversation you are reading. Suggestions are fetched only while a conversation is open — nothing runs in the background.</string>
     <string name="ai_suggestions_settings_enable">Enable reply suggestions</string>
-    <string name="ai_suggestions_settings_enable_hint">Shows a «GOD AI» row above the message box. Tapping a suggestion sends it — the tap is your approval, nothing is sent automatically.</string>
+    <string name="ai_suggestions_settings_enable_hint">Shows a GOD AI card above the message box with the full reply text and two buttons: Send sends it, Edit puts it into the reply box. Nothing is sent automatically.</string>
     <string name="ai_suggestions_settings_base_url">Server address</string>
     <string name="ai_suggestions_settings_base_url_hint">Your GOD AI server address. It must start with https:// — the /api/v1 path is appended automatically.</string>
     <string name="ai_suggestions_settings_base_url_placeholder">https://your-server.example.com/god-app</string>
@@ -825,4 +825,6 @@
     <string name="ai_suggestions_row_refresh">Refresh suggestion</string>
     <string name="ai_suggestions_row_card_badge">Includes bank card</string>
     <string name="ai_suggestions_sent">GOD AI suggestion sent</string>
+    <string name="ai_suggestions_send_action">Send</string>
+    <string name="ai_suggestions_edit_action">Edit</string>
 </resources>
