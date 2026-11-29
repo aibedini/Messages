@@ -59,6 +59,31 @@ data class AiSuggestionsConfig(
 }
 
 /**
+ * Result of the Settings "Test connection" probe against `POST /api/v1/app/probe`
+ * (v0.45). Pure JVM so the Settings screen and the unit tests share one mapping and
+ * no Android/network type leaks into the UI state.
+ */
+sealed class AiProbeResult {
+    /** 200: the server answered and accepted the bearer token. */
+    object Ok : AiProbeResult()
+
+    /** 401/403: the server answered but rejected the token. */
+    object Unauthorized : AiProbeResult()
+
+    /** 503: the server is reachable but has no app token configured yet. */
+    object ServerNotConfigured : AiProbeResult()
+
+    /** Nothing was sent: disabled, missing token, or not an https URL. */
+    object NotConfigured : AiProbeResult()
+
+    /** DNS/TLS/timeout — status 0 from the transport. */
+    object NetworkError : AiProbeResult()
+
+    /** Any other HTTP status; shown with its code so the operator can report it. */
+    data class Unexpected(val status: Int) : AiProbeResult()
+}
+
+/**
  * Pure request/response helpers for the GOD AI suggestion chip feature.
  *
  * Everything here is Android-free so it runs as plain JVM unit tests: URL building,
@@ -69,26 +94,26 @@ data class AiSuggestionsConfig(
 object AiSuggestionsProtocol {
 
     /**
-     * Raw server base URL configured in Settings. The backend lives under the
-     * `/god-app` prefix, so the app appends `/api/v1/app/suggestions` to it.
+     * v0.45: there is deliberately NO compiled-in server address. The address is
+     * user configuration typed in Settings (the owner explicitly rejected a
+     * prefilled value); [normalizeBaseUrl] therefore keeps blank as blank. A value
+     * already stored by v3.11.20 still loads unchanged.
      */
-    const val DEFAULT_BASE_URL = "https://evechat.rooteam.ir/god-app"
-
     private const val SUGGESTIONS_PATH = "/api/v1/app/suggestions"
+    private const val PROBE_PATH = "/api/v1/app/probe"
 
     /** `Telephony.Sms.MESSAGE_TYPE_INBOX` without importing Android Telephony. */
     const val SMS_TYPE_INBOX = 1
 
     /**
-     * Trims and drops trailing slashes; blank falls back to [DEFAULT_BASE_URL].
+     * Trims and drops trailing slashes. A blank value stays blank — there is no
+     * prefilled server address any more (v0.45 owner feedback). Callers that need a
+     * usable URL must check [isHttpsBaseUrl] first, which a blank value fails.
      *
      * Normalising on the way IN (and on every read) means a pasted trailing slash can
      * never produce `//api/v1/...`, which nginx would 404.
      */
-    fun normalizeBaseUrl(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
-        return if (trimmed.isEmpty()) DEFAULT_BASE_URL else trimmed
-    }
+    fun normalizeBaseUrl(raw: String): String = raw.trim().trimEnd('/')
 
     /** HTTPS-only, with a non-empty host. Anything else is rejected, never silently used. */
     fun isHttpsBaseUrl(raw: String): Boolean {
@@ -103,6 +128,26 @@ object AiSuggestionsProtocol {
     }
 
     fun suggestionsUrl(baseUrl: String): String = normalizeBaseUrl(baseUrl) + SUGGESTIONS_PATH
+
+    /**
+     * `POST .../api/v1/app/probe` — the v0.45 Settings "test connection" route.
+     * Same bearer token as the suggestions routes, empty JSON body, no phone and no
+     * conversation data. The old fake-phone suggestions probe is gone.
+     */
+    fun probeUrl(baseUrl: String): String = normalizeBaseUrl(baseUrl) + PROBE_PATH
+
+    /**
+     * Pure status mapping for the probe response, unit-tested on the JVM:
+     * 200 = reachable + bearer accepted; 401/403 = token rejected; 503 = the server
+     * has no app token configured; 0 = transport failure; anything else = unexpected.
+     */
+    fun mapProbeStatus(status: Int): AiProbeResult = when (status) {
+        0 -> AiProbeResult.NetworkError
+        200 -> AiProbeResult.Ok
+        401, 403 -> AiProbeResult.Unauthorized
+        503 -> AiProbeResult.ServerNotConfigured
+        else -> AiProbeResult.Unexpected(status)
+    }
 
     /** `POST .../suggestions/{id}/sent` — the feedback ping after a tap. */
     fun feedbackUrl(baseUrl: String, suggestionId: String): String =

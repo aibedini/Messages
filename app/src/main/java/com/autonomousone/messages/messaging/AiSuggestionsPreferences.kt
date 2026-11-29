@@ -45,8 +45,10 @@ class AiSuggestionsPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_ENABLED, value).apply()
 
     /**
-     * Server base URL, normalised (no trailing slash). Never blank: blank falls back to
-     * [AiSuggestionsProtocol.DEFAULT_BASE_URL].
+     * Server base URL, normalised (no trailing slash). v0.45: there is no compiled-in
+     * default — blank means "not configured" and stays blank (the address is typed by
+     * the user). A value saved by an older build is returned unchanged, so existing
+     * installs keep working.
      */
     var baseUrl: String
         get() = AiSuggestionsProtocol.normalizeBaseUrl(prefs.getString(KEY_BASE_URL, null).orEmpty())

@@ -1,5 +1,6 @@
 package com.autonomousone.messages
 
+import com.autonomousone.messages.messaging.AiProbeResult
 import com.autonomousone.messages.messaging.AiSuggestion
 import com.autonomousone.messages.messaging.AiSuggestionsConfig
 import com.autonomousone.messages.messaging.AiSuggestionsProtocol
@@ -14,7 +15,11 @@ import org.junit.Test
  * v0.44 `app-suggestion-chips` — pure-JVM proof of the GOD AI Android contract in
  * `docs/ai-quick-suggestions.md`:
  *
- * - URL building (`<base>/api/v1/app/suggestions`, feedback `/{id}/sent`),
+ * - URL building (`<base>/api/v1/app/suggestions`, feedback `/{id}/sent`,
+ *   probe `<base>/api/v1/app/probe`),
+ * - probe HTTP status mapping (200/401/403/503/network/unexpected) for the
+ *   Settings "Test connection" banner,
+ * - no compiled-in server address: blank stays blank (v0.45 owner feedback),
  * - tolerant JSON mapping (single object AND envelope; card + needs_human),
  * - "configured" detection (enabled + token + https),
  * - token/message-text redaction (a secret must never be printable),
@@ -43,12 +48,45 @@ class AiSuggestionsProtocolTest {
     }
 
     @Test
-    fun `blank base url falls back to the documented default`() {
-        assertEquals(AiSuggestionsProtocol.DEFAULT_BASE_URL, AiSuggestionsProtocol.normalizeBaseUrl("   "))
-        assertEquals(
-            AiSuggestionsProtocol.DEFAULT_BASE_URL + "/api/v1/app/suggestions",
-            AiSuggestionsProtocol.suggestionsUrl("")
+    fun `blank base url is never replaced by a compiled-in default`() {
+        // v0.45: the owner rejected a prefilled server address, so the app ships with
+        // NO default. Blank stays blank; "configured" is simply false until typed.
+        assertEquals("", AiSuggestionsProtocol.normalizeBaseUrl("   "))
+        assertEquals("", AiSuggestionsProtocol.normalizeBaseUrl(""))
+        assertEquals("/api/v1/app/suggestions", AiSuggestionsProtocol.suggestionsUrl(""))
+    }
+
+    @Test
+    fun `a trailing slash never doubles the path and an old stored value still loads`() {
+        assertEquals(base, AiSuggestionsProtocol.normalizeBaseUrl(" $base/ "))
+        assertTrue(
+            AiSuggestionsConfig(
+                enabled = true,
+                baseUrl = AiSuggestionsProtocol.normalizeBaseUrl("$base/"),
+                token = "tok"
+            ).isConfigured
         )
+    }
+
+    @Test
+    fun `probe url appends the dedicated probe path`() {
+        assertEquals("$base/api/v1/app/probe", AiSuggestionsProtocol.probeUrl(base))
+        assertEquals("$base/api/v1/app/probe", AiSuggestionsProtocol.probeUrl(" $base/ "))
+        assertEquals("/api/v1/app/probe", AiSuggestionsProtocol.probeUrl(""))
+        // The probe must never reuse the suggestions route (the old fake-phone probe).
+        assertFalse(AiSuggestionsProtocol.probeUrl(base) == AiSuggestionsProtocol.suggestionsUrl(base))
+    }
+
+    @Test
+    fun `probe status maps to the settings banner states`() {
+        assertEquals(AiProbeResult.Ok, AiSuggestionsProtocol.mapProbeStatus(200))
+        assertEquals(AiProbeResult.Unauthorized, AiSuggestionsProtocol.mapProbeStatus(401))
+        assertEquals(AiProbeResult.Unauthorized, AiSuggestionsProtocol.mapProbeStatus(403))
+        assertEquals(AiProbeResult.ServerNotConfigured, AiSuggestionsProtocol.mapProbeStatus(503))
+        assertEquals(AiProbeResult.NetworkError, AiSuggestionsProtocol.mapProbeStatus(0))
+        assertEquals(AiProbeResult.Unexpected(500), AiSuggestionsProtocol.mapProbeStatus(500))
+        assertEquals(AiProbeResult.Unexpected(404), AiSuggestionsProtocol.mapProbeStatus(404))
+        assertEquals(AiProbeResult.Unexpected(429), AiSuggestionsProtocol.mapProbeStatus(429))
     }
 
     @Test

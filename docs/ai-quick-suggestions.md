@@ -1,4 +1,4 @@
-# GOD AI quick suggestions in the Messages app — v0.44
+# GOD AI quick suggestions in the Messages app — v0.44 (settings UX revised in v0.45)
 
 Feature ID: `app-suggestion-chips` (Android side of GOD AI's
 `POST /api/v1/app/suggestions`). Contract source:
@@ -56,9 +56,12 @@ The tap is the approval. Nothing leaves the phone until then.
 
 ## 3. What leaves the phone, and when
 
-Requests go **only** to the HTTPS base URL configured in Settings → GOD AI
-(default `https://evechat.rooteam.ir/god-app`), and only while the conversation
-screen is composed/visible:
+Requests go **only** to the HTTPS base URL typed by the operator in
+Settings → GOD AI. There is **no compiled-in default address** (v0.45 owner
+feedback: the prefilled address was removed); until the operator saves one,
+`isConfigured` is false and nothing is sent. A value already stored by an older
+build keeps working unchanged. Requests exist only while the conversation screen
+is composed/visible:
 
 | Request | Body | When |
 |---|---|---|
@@ -86,15 +89,18 @@ plaintext.
 | Control | Meaning |
 |---|---|
 | **Enable reply suggestions** | master switch, default OFF (opt-in) |
-| **Server address** | raw base URL; must start with `https://`; a trailing slash is stripped; the `/api/v1/…` paths are appended by the app. Default `https://evechat.rooteam.ir/god-app` |
-| **Access token** | bearer token issued for this phone. Write-only in the UI (an existing value is never shown back), stored encrypted with the Android Keystore, never logged |
-| **Save** | persists switch/URL/token; shows a toast |
-| **تست اتصال / Test connection** | one real HTTPS POST to the suggestions route using a reserved test number (`+10000000000`). It distinguishes "server reachable + token accepted", "token rejected" (401/403), "network error" and an unexpected status. It sends **no** SMS, contains no customer data, and no dedicated health route is used (the backend has none for the app). |
+| **Server address** | raw base URL typed by the user — **no prefilled default**; must start with `https://`; a trailing slash is stripped; the `/api/v1/…` paths are appended by the app. When the switch is ON an empty/invalid address is rejected inline, but other settings still save (Configured stays false). |
+| **Access token** | bearer token issued for this phone. When one is stored the field is a **locked read-only mask** («••••••••», never the real token) with «تغییر توکن» / «حذف توکن» actions; changing it unlocks an empty password field whose hint says "empty = keep the current token". Stored encrypted with the Android Keystore, never logged. On save the field returns to the masked state and a compact «توکن ذخیره شد» line confirms it. |
+| **Save** | persists switch/URL/token; shows a compact inline confirmation (no toast). |
+| **تست اتصال / Test connection** | one real HTTPS POST to the dedicated `POST <base>/api/v1/app/probe` route with the usual bearer and an empty JSON body. The backend answers 200 `{"ok":true,"configured":true}` for a valid token, 401 for a rejected token, 503 when it has no app token configured. The result renders as ONE status card below the fields: green check «اتصال برقرار است و توکن معتبر است», red shield «توکن رد شد؛ توکن را بررسی کنید», amber «سرور در دسترس نیست؛ آدرس/اینترنت را بررسی کنید», neutral for disabled/not-configured and for unexpected HTTP statuses (shown with the code). No phone number and no conversation data are sent; the old fake-phone suggestions probe was removed. |
 
 Configuration is considered **configured** only when all three hold:
 enabled **and** a token is stored **and** the base URL is a real
 `https://` URL (`AiSuggestionsPreferences.isConfigured`). Until then the
 conversation row is not composed at all and no request is ever attempted.
+The settings section states this unambiguously with a chip — «فعال و آماده» /
+"Active and ready" vs «تنظیم نشده» / "Not set up" — instead of the old vague
+"Configured — suggestions load inside a conversation" sentence.
 
 ## 5. Storage and secrets
 
@@ -112,8 +118,11 @@ conversation row is not composed at all and no request is ever attempted.
   `hasToken`/`isConfigured`, which do not decrypt. Token-level logging does not
   exist in the feature at all: no `Log.*` call in the client or preferences ever
   receives the token or a response body.
-* The UI never displays the saved token again (leak-by-shoulder mitigation); the
-  field is `PasswordVisualTransformation` while typing.
+* The UI never displays the saved token again (leak-by-shoulder mitigation): a
+  stored token is painted as a fixed read-only mask in a locked field, and the
+  change flow starts from an empty password field (`PasswordVisualTransformation`).
+  `prefs.hasToken` (no decryption) drives the masked state, so the Settings screen
+  never decrypts the token on the main thread.
 
 ## 6. Battery, latency and privacy of polling
 
@@ -141,9 +150,10 @@ conversation row is not composed at all and no request is ever attempted.
 * If the backend is undeployed, misconfigured, or the token is wrong, the row is
   simply absent — the operator sees no error. Use Settings → Test connection to
   diagnose.
-* The "test connection" request uses a fake test number; a backend that rejects
-  the number with `400` is reported as "server answered unexpectedly (HTTP 400)"
-  even if the token is valid. The test proves reachability, not full correctness.
+* The "test connection" request hits the dedicated `/api/v1/app/probe` route and
+  proves reachability + token acceptance only (200/401/503); a 404 means the
+  deployed backend predates v0.45 and is shown as an unexpected status with its
+  HTTP code. The test sends no phone number and touches no conversation data.
 * Suggestions are per-inbound-message; there is no proactive suggestion for a
   conversation whose last message is outbound (nothing to reply to).
 * The optional `last_message_id` hint is sent in string form (the backend's
@@ -163,13 +173,13 @@ conversation row is not composed at all and no request is ever attempted.
 
 | File | Responsibility |
 |---|---|
-| `messaging/AiSuggestionsProtocol.kt` | pure JVM logic: URL building, tolerant response mapping, `needs_human` filter, request body, encrypted-cache payload, safe `toString` redaction |
+| `messaging/AiSuggestionsProtocol.kt` | pure JVM logic: URL building (suggestions/feedback/probe), probe HTTP status mapping, tolerant response mapping, `needs_human` filter, request body, encrypted-cache payload, safe `toString` redaction, "no compiled-in default URL" normalisation |
 | `messaging/AiSuggestionsPreferences.kt` | SharedPreferences settings, Keystore-encrypted token/cache, `isConfigured` (no decrypt) |
-| `messaging/AiSuggestionsClient.kt` | `HttpURLConnection` fetch/feedback/probe, IO dispatcher, timeouts, class-only logs, quiet failures |
-| `ui/screens/SettingsScreen.kt` | «GOD AI» settings section (switch, URL, token, Save, Test connection) |
+| `messaging/AiSuggestionsClient.kt` | `HttpURLConnection` fetch/feedback/probe (`POST /api/v1/app/probe`, empty `{}` body), IO dispatcher, timeouts, class-only logs, quiet failures |
+| `ui/screens/SettingsScreen.kt` | «GOD AI» settings section: switch, user-typed URL, masked saved-token state + change/remove, Save, Test connection, configured chip and probe status banner |
 | `ui/screens/ConversationScreen.kt` | debounced fetch + chip row + tap-to-send via the existing ViewModel send path + feedback + snackbar |
 | `res/values/strings.xml`, `res/values-fa/strings.xml` | fa + en strings (RTL-safe) |
-| `app/src/test/java/com/autonomousone/messages/AiSuggestionsProtocolTest.kt` | JVM unit tests (URL/JSON/config/redaction/cache) |
+| `app/src/test/java/com/autonomousone/messages/AiSuggestionsProtocolTest.kt` | JVM unit tests (URL/JSON/config/redaction/cache + probe URL and status mapping + blank-URL rule) |
 
 ## 9. Verification
 

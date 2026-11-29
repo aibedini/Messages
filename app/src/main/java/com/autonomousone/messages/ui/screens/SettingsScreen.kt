@@ -17,6 +17,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.GppBad
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -62,6 +72,7 @@ import androidx.core.content.FileProvider
 import com.autonomousone.messages.BuildConfig
 import com.autonomousone.messages.R
 import com.autonomousone.messages.gateway.GatewayPreferences
+import com.autonomousone.messages.messaging.AiProbeResult
 import com.autonomousone.messages.messaging.AiSuggestionsClient
 import com.autonomousone.messages.messaging.AiSuggestionsPreferences
 import com.autonomousone.messages.messaging.AiSuggestionsProtocol
@@ -320,181 +331,14 @@ fun SettingsScreen(
                 }
             }
 
-            // ── v0.44: GOD AI reply suggestions ───────────────────────────────
-            // Additive to the /cN quick replies. This is the ONLY place the feature
-            // is configured; the conversation row appears only when this says
-            // "configured". The token is write-only in the UI (never re-displayed),
-            // stored encrypted by AiSuggestionsPreferences and never logged.
+            // ── v0.45: GOD AI reply suggestions ───────────────────────────────
+            // Additive to the /cN quick replies. The section is the ONLY place the
+            // feature is configured; the conversation row appears only when this says
+            // "ready". v0.45 owner feedback: no prefilled server address, an explicit
+            // masked saved-token state with a «change token» action, and one dedicated
+            // probe status banner instead of an ambiguous line of text.
             SectionCard(title = stringResource(R.string.ai_suggestions_section_title)) {
-                val aiContext = LocalContext.current
-                val aiPrefs = remember { AiSuggestionsPreferences(aiContext) }
-                val aiScope = rememberCoroutineScope()
-
-                var aiEnabled by remember { mutableStateOf(aiPrefs.enabled) }
-                var aiBaseUrl by remember { mutableStateOf(aiPrefs.baseUrl) }
-                // Write-only field: an existing stored token is never shown back.
-                var aiToken by remember { mutableStateOf("") }
-                var aiHasToken by remember { mutableStateOf(aiPrefs.hasToken) }
-                var aiStatus by remember { mutableStateOf("") }
-
-                val aiIntro = stringResource(R.string.ai_suggestions_settings_intro)
-                val aiToggleTitle = stringResource(R.string.ai_suggestions_settings_enable)
-                val aiToggleHint = stringResource(R.string.ai_suggestions_settings_enable_hint)
-                val aiUrlLabel = stringResource(R.string.ai_suggestions_settings_base_url)
-                val aiUrlHint = stringResource(R.string.ai_suggestions_settings_base_url_hint)
-                val aiTokenLabel = stringResource(R.string.ai_suggestions_settings_token)
-                val aiTokenHint = stringResource(R.string.ai_suggestions_settings_token_hint)
-                val aiTokenSaved = stringResource(R.string.ai_suggestions_settings_token_saved)
-                val aiSaveLabel = stringResource(R.string.ai_suggestions_settings_save)
-                val aiTestLabel = stringResource(R.string.ai_suggestions_settings_test)
-                val aiInvalidUrl = stringResource(R.string.ai_suggestions_settings_invalid_url)
-                val aiSaved = stringResource(R.string.ai_suggestions_settings_saved)
-                val aiConfiguredText = stringResource(R.string.ai_suggestions_settings_configured)
-                val aiNotConfiguredText = stringResource(R.string.ai_suggestions_settings_not_configured)
-                val aiTestRunning = stringResource(R.string.ai_suggestions_settings_test_running)
-                val aiTestOk = stringResource(R.string.ai_suggestions_settings_test_ok)
-                val aiTestUnauthorized = stringResource(R.string.ai_suggestions_settings_test_unauthorized)
-                val aiTestNotConfigured = stringResource(R.string.ai_suggestions_settings_test_not_configured)
-                val aiTestNetwork = stringResource(R.string.ai_suggestions_settings_test_network)
-                val aiTestUnexpectedFmt = stringResource(R.string.ai_suggestions_settings_test_unexpected)
-                val aiTestNote = stringResource(R.string.ai_suggestions_settings_test_note)
-
-                Text(
-                    text = aiIntro,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = aiToggleTitle,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = aiToggleHint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = aiEnabled,
-                        onCheckedChange = { checked ->
-                            aiEnabled = checked
-                            aiPrefs.enabled = checked
-                            aiStatus = ""
-                        }
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = aiBaseUrl,
-                    onValueChange = { aiBaseUrl = it; aiStatus = "" },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text(aiUrlLabel) },
-                    supportingText = { Text(aiUrlHint) },
-                    isError = aiBaseUrl.isNotBlank() &&
-                        !AiSuggestionsProtocol.isHttpsBaseUrl(aiBaseUrl)
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = aiToken,
-                    onValueChange = { aiToken = it; aiStatus = "" },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text(aiTokenLabel) },
-                    supportingText = { Text(if (aiHasToken) aiTokenSaved else aiTokenHint) },
-                    visualTransformation = PasswordVisualTransformation()
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(onClick = {
-                        if (!AiSuggestionsProtocol.isHttpsBaseUrl(aiBaseUrl)) {
-                            aiStatus = aiInvalidUrl
-                        } else {
-                            aiPrefs.enabled = aiEnabled
-                            aiPrefs.baseUrl = aiBaseUrl
-                            if (aiToken.isNotBlank()) {
-                                aiPrefs.token = aiToken
-                                aiToken = ""
-                                aiHasToken = true
-                            }
-                            aiStatus = ""
-                            Toast.makeText(aiContext, aiSaved, Toast.LENGTH_SHORT).show()
-                        }
-                    }) {
-                        Text(aiSaveLabel)
-                    }
-                    OutlinedButton(onClick = {
-                        val tokenPresent = aiHasToken || aiToken.isNotBlank()
-                        if (!AiSuggestionsProtocol.isHttpsBaseUrl(aiBaseUrl) || !tokenPresent) {
-                            aiStatus = aiTestNotConfigured
-                        } else {
-                            // Persist first: the probe deliberately reads the STORED
-                            // config on an IO thread (never the UI state).
-                            aiPrefs.enabled = aiEnabled
-                            aiPrefs.baseUrl = aiBaseUrl
-                            if (aiToken.isNotBlank()) {
-                                aiPrefs.token = aiToken
-                                aiToken = ""
-                                aiHasToken = true
-                            }
-                            aiStatus = aiTestRunning
-                            aiScope.launch {
-                                aiStatus = when (val probe = AiSuggestionsClient.probe(aiContext)) {
-                                    AiSuggestionsClient.ProbeResult.Ok -> aiTestOk
-                                    AiSuggestionsClient.ProbeResult.Unauthorized -> aiTestUnauthorized
-                                    AiSuggestionsClient.ProbeResult.NotConfigured -> aiTestNotConfigured
-                                    AiSuggestionsClient.ProbeResult.NetworkError -> aiTestNetwork
-                                    is AiSuggestionsClient.ProbeResult.Unexpected ->
-                                        aiTestUnexpectedFmt.format(probe.status)
-                                }
-                            }
-                        }
-                    }) {
-                        Text(aiTestLabel)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-                // Reflects the local edits immediately; a device reload re-reads prefs.
-                val configuredNow = aiEnabled &&
-                    (aiHasToken || aiToken.isNotBlank()) &&
-                    AiSuggestionsProtocol.isHttpsBaseUrl(aiBaseUrl)
-                Text(
-                    text = if (configuredNow) aiConfiguredText else aiNotConfiguredText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (configuredNow) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (aiStatus.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = aiStatus,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = aiTestNote,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                )
+                GodAiSettingsSection()
             }
 
             SectionCard(title = stringResource(R.string.settings_section_data_tools)) {
@@ -1122,6 +966,448 @@ fun SettingsScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+// ── v0.45 GOD AI settings (owner feedback) ────────────────────────────────────
+//
+// Three problems the owner reported with screenshots:
+//  1. the server address was prefilled — now it is user-typed only (blank stays
+//     blank, see AiSuggestionsProtocol.normalizeBaseUrl);
+//  2. after saving, the token field looked empty — a stored token now renders as a
+//     locked read-only masked field with explicit Change/Remove actions, and the
+//     real token is never painted;
+//  3. the test result was a confusing sentence under the buttons — now it is a
+//     single status card with an icon and colour, fed by POST /api/v1/app/probe.
+//
+// No Persian text is hardcoded: every label comes from res/values(-fa).
+
+private val AiSuccessColor = Color(0xFF2E7D32)
+private val AiErrorColor = Color(0xFFC62828)
+private val AiWarningColor = Color(0xFF9A6700)
+private val AiNeutralColor = Color(0xFF546E7A)
+
+private enum class AiProbeTone { SUCCESS, ERROR, WARNING, NEUTRAL }
+
+private enum class AiUrlError { NONE, REQUIRED, INVALID }
+
+private enum class AiSavedLine { NONE, TOKEN, SETTINGS }
+
+@Composable
+private fun GodAiSettingsSection() {
+    val context = LocalContext.current
+    val prefs = remember { AiSuggestionsPreferences(context) }
+    val scope = rememberCoroutineScope()
+
+    var enabled by remember { mutableStateOf(prefs.enabled) }
+    var baseUrl by remember { mutableStateOf(prefs.baseUrl) }
+    var hasToken by remember { mutableStateOf(prefs.hasToken) }
+    // Write-only: this is only ever the NEW token the user is typing. The stored
+    // token is never read into the UI and never shown.
+    var tokenInput by remember { mutableStateOf("") }
+    var tokenEditing by remember { mutableStateOf(false) }
+    var urlError by remember { mutableStateOf(AiUrlError.NONE) }
+    var tokenMissing by remember { mutableStateOf(false) }
+    var savedLine by remember { mutableStateOf(AiSavedLine.NONE) }
+    var probe by remember { mutableStateOf<AiProbeResult?>(null) }
+    var probing by remember { mutableStateOf(false) }
+
+    val intro = stringResource(R.string.ai_suggestions_settings_intro)
+    val toggleTitle = stringResource(R.string.ai_suggestions_settings_enable)
+    val toggleHint = stringResource(R.string.ai_suggestions_settings_enable_hint)
+    val urlLabel = stringResource(R.string.ai_suggestions_settings_base_url)
+    val urlHint = stringResource(R.string.ai_suggestions_settings_base_url_hint)
+    val urlPlaceholder = stringResource(R.string.ai_suggestions_settings_base_url_placeholder)
+    val urlRequiredText = stringResource(R.string.ai_suggestions_settings_base_url_required)
+    val urlInvalidText = stringResource(R.string.ai_suggestions_settings_invalid_url)
+    val tokenLabel = stringResource(R.string.ai_suggestions_settings_token)
+    val tokenHint = stringResource(R.string.ai_suggestions_settings_token_hint)
+    val tokenMasked = stringResource(R.string.ai_suggestions_settings_token_masked)
+    val tokenSavedText = stringResource(R.string.ai_suggestions_settings_token_saved)
+    val tokenNewHint = stringResource(R.string.ai_suggestions_settings_token_new_hint)
+    val tokenRequiredText = stringResource(R.string.ai_suggestions_settings_token_required)
+    val tokenChange = stringResource(R.string.ai_suggestions_settings_token_change)
+    val tokenRemove = stringResource(R.string.ai_suggestions_settings_token_remove)
+    val tokenCancel = stringResource(R.string.ai_suggestions_settings_token_cancel)
+    val saveLabel = stringResource(R.string.ai_suggestions_settings_save)
+    val testLabel = stringResource(R.string.ai_suggestions_settings_test)
+    val savedTokenText = stringResource(R.string.ai_suggestions_settings_token_saved_ack)
+    val savedSettingsText = stringResource(R.string.ai_suggestions_settings_saved_ack)
+    val testNote = stringResource(R.string.ai_suggestions_settings_test_note)
+
+    val urlValid = AiSuggestionsProtocol.isHttpsBaseUrl(baseUrl)
+    val tokenUnlocked = !hasToken || tokenEditing
+    val configuredNow = enabled && hasToken && urlValid
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End
+    ) {
+        AiConfiguredStatusChip(ready = configuredNow)
+    }
+    Spacer(modifier = Modifier.height(10.dp))
+
+    Text(
+        text = intro,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(modifier = Modifier.height(12.dp))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = toggleTitle,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = toggleHint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = enabled,
+            onCheckedChange = { checked ->
+                enabled = checked
+                prefs.enabled = checked
+                urlError = AiUrlError.NONE
+                tokenMissing = false
+                savedLine = AiSavedLine.NONE
+                probe = null
+            }
+        )
+    }
+
+    Spacer(modifier = Modifier.height(12.dp))
+    OutlinedTextField(
+        value = baseUrl,
+        onValueChange = {
+            baseUrl = it
+            urlError = AiUrlError.NONE
+            savedLine = AiSavedLine.NONE
+            probe = null
+        },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        label = { Text(urlLabel) },
+        placeholder = { Text(urlPlaceholder) },
+        supportingText = {
+            Text(
+                when (urlError) {
+                    AiUrlError.REQUIRED -> urlRequiredText
+                    AiUrlError.INVALID -> urlInvalidText
+                    AiUrlError.NONE -> urlHint
+                }
+            )
+        },
+        isError = urlError != AiUrlError.NONE
+    )
+
+    Spacer(modifier = Modifier.height(8.dp))
+    if (hasToken && !tokenEditing) {
+        // Saved state: a locked, read-only, fixed mask. The stored token is not even
+        // read into composition (only prefs.hasToken, which does not decrypt).
+        OutlinedTextField(
+            value = tokenMasked,
+            onValueChange = {},
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            readOnly = true,
+            label = { Text(tokenLabel) },
+            supportingText = { Text(tokenSavedText) },
+            trailingIcon = {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = {
+                tokenEditing = true
+                tokenInput = ""
+                tokenMissing = false
+                savedLine = AiSavedLine.NONE
+                probe = null
+            }) { Text(tokenChange) }
+            TextButton(onClick = {
+                prefs.clearToken()
+                hasToken = false
+                tokenEditing = false
+                tokenInput = ""
+                tokenMissing = false
+                savedLine = AiSavedLine.NONE
+                probe = null
+            }) { Text(tokenRemove) }
+        }
+    } else {
+        OutlinedTextField(
+            value = tokenInput,
+            onValueChange = {
+                tokenInput = it
+                tokenMissing = false
+                savedLine = AiSavedLine.NONE
+                probe = null
+            },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text(tokenLabel) },
+            supportingText = {
+                Text(
+                    when {
+                        tokenMissing -> tokenRequiredText
+                        hasToken -> tokenNewHint
+                        else -> tokenHint
+                    }
+                )
+            },
+            visualTransformation = PasswordVisualTransformation(),
+            isError = tokenMissing
+        )
+        if (hasToken) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = {
+                    tokenEditing = false
+                    tokenInput = ""
+                    tokenMissing = false
+                }) { Text(tokenCancel) }
+            }
+        }
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Button(onClick = {
+            val newToken = tokenInput.trim()
+            // v0.45: a missing/invalid address never blocks saving the token or the
+            // switch — Configured simply stays false and the inline hint says why.
+            prefs.enabled = enabled
+            prefs.baseUrl = baseUrl
+            var tokenSavedNow = false
+            if (tokenUnlocked && newToken.isNotEmpty()) {
+                prefs.token = newToken
+                hasToken = true
+                tokenSavedNow = true
+                tokenInput = ""
+                tokenEditing = false
+            } else if (tokenEditing) {
+                // Empty new token = keep the stored token; back to the masked state.
+                tokenEditing = false
+                tokenInput = ""
+            }
+            urlError = when {
+                baseUrl.isBlank() && enabled -> AiUrlError.REQUIRED
+                baseUrl.isNotBlank() && !urlValid -> AiUrlError.INVALID
+                else -> AiUrlError.NONE
+            }
+            tokenMissing = enabled && !hasToken && !tokenSavedNow
+            savedLine = when {
+                urlError != AiUrlError.NONE || tokenMissing -> AiSavedLine.NONE
+                tokenSavedNow -> AiSavedLine.TOKEN
+                else -> AiSavedLine.SETTINGS
+            }
+            probe = null
+        }) {
+            Text(saveLabel)
+        }
+        OutlinedButton(onClick = {
+            savedLine = AiSavedLine.NONE
+            urlError = AiUrlError.NONE
+            tokenMissing = false
+            val newToken = tokenInput.trim()
+            // Persist first: the probe deliberately reads the STORED config on an IO
+            // thread, never the compose state.
+            prefs.enabled = enabled
+            prefs.baseUrl = baseUrl
+            if (tokenUnlocked && newToken.isNotEmpty()) {
+                prefs.token = newToken
+                hasToken = true
+                tokenInput = ""
+                tokenEditing = false
+            }
+            if (!urlValid || (!hasToken && newToken.isEmpty())) {
+                probe = AiProbeResult.NotConfigured
+            } else {
+                probe = null
+                probing = true
+                scope.launch {
+                    val result = AiSuggestionsClient.probe(context)
+                    probing = false
+                    probe = result
+                }
+            }
+        }) {
+            Text(testLabel)
+        }
+    }
+
+    if (savedLine != AiSavedLine.NONE && urlError == AiUrlError.NONE && !tokenMissing) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.CheckCircle,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = if (savedLine == AiSavedLine.TOKEN) savedTokenText else savedSettingsText,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+
+    AiProbeStatusBanner(result = probe, probing = probing)
+
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+        text = testNote,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+    )
+}
+
+@Composable
+private fun AiConfiguredStatusChip(ready: Boolean) {
+    val text = stringResource(
+        if (ready) R.string.ai_suggestions_settings_configured
+        else R.string.ai_suggestions_settings_not_configured
+    )
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (ready) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = if (ready) Icons.Filled.CheckCircle else Icons.Filled.Info,
+                contentDescription = null,
+                tint = if (ready) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (ready) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun AiProbeStatusBanner(result: AiProbeResult?, probing: Boolean) {
+    if (probing) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.ai_suggestions_settings_test_running),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+    if (result == null) return
+
+    val tone: AiProbeTone
+    val icon: ImageVector
+    val label: String
+    when (result) {
+        AiProbeResult.Ok -> {
+            tone = AiProbeTone.SUCCESS
+            icon = Icons.Filled.CheckCircle
+            label = stringResource(R.string.ai_suggestions_settings_test_ok)
+        }
+        AiProbeResult.Unauthorized -> {
+            tone = AiProbeTone.ERROR
+            icon = Icons.Filled.GppBad
+            label = stringResource(R.string.ai_suggestions_settings_test_unauthorized)
+        }
+        AiProbeResult.NetworkError -> {
+            tone = AiProbeTone.WARNING
+            icon = Icons.Filled.CloudOff
+            label = stringResource(R.string.ai_suggestions_settings_test_network)
+        }
+        AiProbeResult.ServerNotConfigured -> {
+            tone = AiProbeTone.NEUTRAL
+            icon = Icons.Filled.Info
+            label = stringResource(R.string.ai_suggestions_settings_test_server_not_configured)
+        }
+        AiProbeResult.NotConfigured -> {
+            tone = AiProbeTone.NEUTRAL
+            icon = Icons.Filled.Info
+            label = stringResource(R.string.ai_suggestions_settings_test_not_configured)
+        }
+        is AiProbeResult.Unexpected -> {
+            tone = AiProbeTone.NEUTRAL
+            icon = Icons.Filled.Info
+            label = stringResource(
+                R.string.ai_suggestions_settings_test_unexpected,
+                result.status
+            )
+        }
+    }
+
+    val accent = when (tone) {
+        AiProbeTone.SUCCESS -> AiSuccessColor
+        AiProbeTone.ERROR -> AiErrorColor
+        AiProbeTone.WARNING -> AiWarningColor
+        AiProbeTone.NEUTRAL -> AiNeutralColor
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = accent.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
