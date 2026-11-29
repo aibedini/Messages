@@ -184,6 +184,7 @@ fun HomeScreen(
     // conversation that is currently being reviewed in the Spam folder).
     var pendingArchiveUnarchive by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Sms?>(null) }
+    var pendingSpam by remember { mutableStateOf<Sms?>(null) }
 
     // Global (all-messages) search: debounce 400 ms after typing stops.
     LaunchedEffect(search) {
@@ -213,6 +214,8 @@ fun HomeScreen(
     val archivedSpamBadge = stringResource(R.string.spam_badge_archived)
     val notSpamMessage = stringResource(R.string.spam_not_spam_done)
     val notSpamArchivedMessage = stringResource(R.string.spam_not_spam_archived_done)
+    val spamReportedMessage = stringResource(R.string.spam_reported_snackbar)
+    val spamReportBody = stringResource(R.string.spam_report_body)
 
     // Live drafts (shared StateFlow) — the list updates the moment a chat
     // screen saves a draft, no refresh signal needed.
@@ -558,6 +561,7 @@ fun HomeScreen(
                     } else {
                         null
                     },
+                    onRowReportSpam = { row -> pendingSpam = row.sms },
                     selectionMode = selectionActive,
                     onRowLongPress = { row -> viewModel.enterSelection(row.sms.threadId) },
                     onRowToggleSelect = { row -> viewModel.toggleSelection(row.sms.threadId) },
@@ -607,6 +611,25 @@ fun HomeScreen(
                             pendingArchive = null
                             pendingArchiveUnarchive = false
                         }
+                    )
+                }
+
+                pendingSpam?.let { target ->
+                    HomeConfirmDialog(
+                        title = stringResource(R.string.spam_report_title),
+                        body = "${viewModel.displayNameFor(target.sender)}\n\n$spamReportBody",
+                        destructive = true,
+                        onConfirm = {
+                            pendingSpam = null
+                            viewModel.reportSpamConversation(target)
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    message = spamReportedMessage,
+                                    duration = SnackbarDuration.Short
+                                )
+                            }
+                        },
+                        onDismiss = { pendingSpam = null }
                     )
                 }
 

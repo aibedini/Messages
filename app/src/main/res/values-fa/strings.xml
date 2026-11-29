@@ -285,7 +285,7 @@
     <string name="spam_rule_save">ذخیره</string>
     <string name="spam_rule_cancel">لغو</string>
     <string name="spam_learning_title">یادگیری تطبیقی</string>
-    <string name="spam_learning_count">%1$d الگوی فرستنده از گزارش‌های شما یاد گرفته شده است.</string>
+    <string name="spam_learning_count">%1$d الگوی فرستنده/سبک از گزارش‌های شما یاد گرفته شده است.</string>
     <string name="spam_learning_clear">فراموش کردن فرستندگان یادگرفته‌شده</string>
     <string name="spam_learning_cleared">الگوهای فرستنده یادگرفته‌شده پاک شدند.</string>
     <string name="spam_rescan_title">بررسی مجدد پیام‌های موجود</string>
@@ -437,6 +437,7 @@
     <string name="notif_action_archive">بایگانی</string>
     <string name="spam_report_title">این گفتگو به‌عنوان هرزنامه علامت‌گذاری شود؟</string>
     <string name="spam_report_body">پیام‌های این فرستنده به هرزنامه منتقل و فرستنده مسدود می‌شود. بعداً می‌توانید این کار را برگردانید.</string>
+    <string name="list_mark_spam">علامت‌گذاری به‌عنوان هرزنامه</string>
     <string name="spam_report_confirm">علامت‌گذاری به‌عنوان هرزنامه</string>
     <string name="spam_report_cancel">لغو</string>
     <string name="spam_reported_snackbar">به‌عنوان هرزنامه علامت‌گذاری و مسدود شد</string>

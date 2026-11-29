@@ -5,6 +5,7 @@ import com.autonomousone.messages.messaging.SpamHeuristics
 import com.autonomousone.messages.messaging.SpamPolicy
 import com.autonomousone.messages.messaging.SpamRule
 import com.autonomousone.messages.messaging.SpamRuleType
+import com.autonomousone.messages.messaging.SpamRules
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -159,6 +160,27 @@ class SpamHeuristicsTest {
         val result = SpamHeuristics.assess("PROMO-SHOP", "تخفیف ویژه", false, policy)
         assertTrue(result.isSpam)
         assertTrue(SpamHeuristics.Reason.LEARNED_SENDER in result.reasons)
+    }
+
+    @Test
+    fun `learned message style catches a new sender running the same campaign`() {
+        val reported = "تخفیف ویژه خرید اپلیکیشن https://promo.example"
+        val policy = SpamPolicy(
+            level = SpamFilterLevel.NORMAL,
+            learnedFeatures = SpamRules.featureKeys(reported),
+        )
+        val result = SpamHeuristics.assess("NEW-SENDER", reported, false, policy)
+        assertTrue(result.isSpam)
+        assertTrue(SpamHeuristics.Reason.LEARNED_STYLE in result.reasons)
+    }
+
+    @Test
+    fun `style learning does not flag an unrelated message`() {
+        val policy = SpamPolicy(
+            learnedFeatures = SpamRules.featureKeys("تخفیف ویژه خرید اپلیکیشن https://promo.example")
+        )
+        val result = SpamHeuristics.assess("+989121234567", "سلام، فردا می‌بینمت", false, policy)
+        assertFalse(result.isSpam)
     }
 
     @Test

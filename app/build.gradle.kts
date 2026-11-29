@@ -45,10 +45,10 @@ android {
         minSdk = 26
         targetSdk = 36
 
-        // v3.11.16: spam levels, custom rules, adaptive sender learning — patch release
-        // (174 / 3.11.16 follows 173 / 3.11.15).
-        versionCode = 174
-        versionName = "3.11.16"
+        // v3.11.17: manual spam action + message-style learning — patch release
+        // (175 / 3.11.17 follows 174 / 3.11.16).
+        versionCode = 175
+        versionName = "3.11.17"
 
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

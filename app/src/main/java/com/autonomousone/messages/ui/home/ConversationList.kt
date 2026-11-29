@@ -82,6 +82,8 @@ fun ConversationList(
     spamBadgeFor: (HomeRow) -> String? = { null },
     /** Optional direct "Not spam" action on a Spam-tab row. */
     onRowNotSpam: ((HomeRow) -> Unit)? = null,
+    /** Optional "Mark as spam" action available on any row, including Archived. */
+    onRowReportSpam: ((HomeRow) -> Unit)? = null,
     /** FEATURE 9: multi-select is on; taps toggle and a long-press enters it. */
     selectionMode: Boolean = false,
     onRowLongPress: (HomeRow) -> Unit = {},
@@ -191,6 +193,7 @@ fun ConversationList(
                     onBlock = { onRowBlock(row) },
                     onArchive = { onRowArchive(row) },
                     onNotSpam = onRowNotSpam?.let { action -> { action(row) } },
+                    onReportSpam = onRowReportSpam?.let { action -> { action(row) } },
                     onDelete = { onRowDelete(row) },
                     selectionMode = selectionMode,
                     selected = row.selected,

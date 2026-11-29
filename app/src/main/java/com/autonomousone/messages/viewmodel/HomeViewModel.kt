@@ -1435,6 +1435,34 @@ class HomeViewModel(
         effectiveCategories[threadId] == MessageCategory.SPAM
 
     /**
+     * Manual "Mark as spam" from any Home row (Inbox, Archived, or Spam).
+     *
+     * The row's last message is passed to the learning store as a STYLE example; only hashed
+     * tokens/domains are stored. Reporting also unarchives the conversation so it lives in the Spam
+     * folder instead of remaining hidden in Archived.
+     */
+    fun reportSpamConversation(sms: Sms) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (isArchivedThread(sms.threadId)) {
+                archiveRepository.unarchiveThread(sms.threadId)
+                withContext(Dispatchers.Main) {
+                    archivedIds.remove(sms.threadId)
+                    renderConversations()
+                }
+            }
+            runCatching {
+                spamRepository.reportSpam(
+                    threadId = sms.threadId,
+                    address = sms.sender,
+                    body = sms.message,
+                )
+            }.onFailure {
+                DiagnosticLog.event("SPAM_ACTION", "home-report-spam-failed thread=${sms.threadId}")
+            }
+        }
+    }
+
+    /**
      * "Not spam" from the Spam tab. The spam flag and block are cleared through the same
      * provenance-aware repository as Conversation Info, then the production port pins the category
      * to PERSONAL so the heuristic cannot immediately re-file the conversation.

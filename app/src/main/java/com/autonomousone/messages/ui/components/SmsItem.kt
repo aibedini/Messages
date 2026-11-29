@@ -81,6 +81,8 @@ fun SmsItem(
     onBlock: (() -> Unit)? = null,
     /** Spam folder → "Not spam", returning the conversation to the Inbox. */
     onNotSpam: (() -> Unit)? = null,
+    /** Any row → "Mark as spam" (blocks and moves to the Spam folder). */
+    onReportSpam: (() -> Unit)? = null,
     /** Short provenance badge shown on a Spam-folder row ("Auto-filtered" / "Reported"). */
     spamBadge: String? = null,
     /** True when this thread is pinned (shows a filled pin badge). */
@@ -113,7 +115,7 @@ fun SmsItem(
     var menuOpen by remember { mutableStateOf(false) }
 
     val hasRowMenu = onPin != null || onBlock != null || onArchive != null ||
-        onNotSpam != null || onDelete != null
+        onNotSpam != null || onReportSpam != null || onDelete != null
 
     val dismissState = rememberSwipeToDismissBoxState(
         // v2.6.19: accidental side-drags while scrolling vertically used
@@ -476,6 +478,21 @@ fun SmsItem(
                                 onClick = {
                                     menuOpen = false
                                     onNotSpam()
+                                }
+                            )
+                        }
+                        if (onReportSpam != null) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.list_mark_spam)) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Block,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    onReportSpam()
                                 }
                             )
                         }

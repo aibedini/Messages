@@ -295,7 +295,7 @@
     <string name="spam_rule_save">Save</string>
     <string name="spam_rule_cancel">Cancel</string>
     <string name="spam_learning_title">Adaptive learning</string>
-    <string name="spam_learning_count">%1$d sender pattern(s) learned from your reports.</string>
+    <string name="spam_learning_count">%1$d sender/style pattern(s) learned from your reports.</string>
     <string name="spam_learning_clear">Forget learned senders</string>
     <string name="spam_learning_cleared">Learned sender patterns cleared.</string>
     <string name="spam_rescan_title">Re-scan existing messages</string>
@@ -447,6 +447,7 @@
     <string name="notif_action_archive">Archive</string>
     <string name="spam_report_title">Mark this conversation as spam?</string>
     <string name="spam_report_body">Messages from this sender will be moved to Spam and the sender will be blocked. You can undo this later.</string>
+    <string name="list_mark_spam">Mark as spam</string>
     <string name="spam_report_confirm">Mark as spam</string>
     <string name="spam_report_cancel">Cancel</string>
     <string name="spam_reported_snackbar">Marked as spam and blocked</string>

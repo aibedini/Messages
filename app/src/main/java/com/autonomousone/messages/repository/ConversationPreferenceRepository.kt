@@ -303,5 +303,9 @@ class ConversationPreferenceRepository(context: Context) {
         override fun forgetBlocked(address: String) {
             SpamLearningStore(appContext).forget(address)
         }
+
+        override fun learnExample(address: String, body: String?) {
+            SpamLearningStore(appContext).recordExample(address, body)
+        }
     }
 }

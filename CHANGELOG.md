@@ -8,6 +8,26 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 ---
 
+## v3.11.17 — 2026-11-29
+
+### 🚨 Manual spam + message-style learning
+
+- **Mark as spam anywhere:** the Home row **3-dot menu** now offers it in the Inbox, **Archived** and
+  Spam folders; the conversation’s **3-dot menu** offers it too. Reporting blocks the sender, moves
+  the conversation to **Spam**, and unarchives it if needed.
+- **Style learning, not just sender learning:** reporting a message stores **hashed meaningful
+  tokens and URL domains** from its body (never the raw body). A new sender ID running the same
+  campaign copy can therefore be caught.
+- **App-install / referral ads:** app-store links, “کافه بازار/مایکت”, “نصب اپلیکیشن”, referral codes
+  and suspicious TLDs now add to the score.
+- **Clear learned patterns** also clears the style fingerprints.
+- **Important for existing installs:** messages received before this version are not re-judged
+  automatically. Use **Settings → Messaging → Spam filter → Re-scan existing messages** once.
+- **Version note:** the Spam tab, manual action and level/rules screen were introduced in 3.11.15
+  and 3.11.16; 3.11.14 did not have them.
+
+---
+
 ## v3.11.16 — 2026-11-28
 
 ### 🎛️ Spam filter controls + adaptive learning

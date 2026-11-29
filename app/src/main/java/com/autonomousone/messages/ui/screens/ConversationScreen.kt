@@ -131,10 +131,13 @@ import com.autonomousone.messages.messaging.SimNumberFormat
 import com.autonomousone.messages.model.Sms
 import com.autonomousone.messages.navigation.Screen
 import com.autonomousone.messages.repository.ContactRepository
+import com.autonomousone.messages.repository.BlocklistRepository
+import com.autonomousone.messages.repository.ConversationPreferenceRepository
 import com.autonomousone.messages.repository.ConversationParticipantActions
 import com.autonomousone.messages.repository.ConversationParticipantState
 import com.autonomousone.messages.repository.MessageIdentity
 import com.autonomousone.messages.repository.ParticipantContactAction
+import com.autonomousone.messages.repository.SpamRepository
 import com.autonomousone.messages.repository.SuggestionCardsRepository
 import com.autonomousone.messages.repository.SuggestionFeedbackPublisher
 import com.autonomousone.messages.repository.WebVisibilityRepository
@@ -836,9 +839,17 @@ fun ConversationScreen(
         mutableStateOf(webVisibility.isHidden(recipientPhone))
     }
     var confirmHideFromWeb by remember { mutableStateOf(false) }
+    var confirmReportSpam by remember { mutableStateOf(false) }
     val hiddenFromWebDone = stringResource(R.string.conv_hide_from_web_done)
     val shownOnWebDone = stringResource(R.string.conv_show_on_web_done)
     val hideFromWebFailed = stringResource(R.string.conv_hide_from_web_failed)
+    val spamReportedMessage = stringResource(R.string.spam_reported_snackbar)
+    val spamRepository = remember(context) {
+        SpamRepository(
+            ConversationPreferenceRepository(context)
+                .spamBlockPort(BlocklistRepository(context))
+        )
+    }
 
     fun applyWebVisibility(hidden: Boolean) {
         screenScope.launch {
@@ -1093,7 +1104,8 @@ fun ConversationScreen(
                     webHidden = webHidden,
                     onToggleWebVisibility = {
                         if (webHidden) applyWebVisibility(false) else confirmHideFromWeb = true
-                    }
+                    },
+                    onReportSpam = { confirmReportSpam = true }
                 )
             }
         }
@@ -1945,6 +1957,32 @@ fun ConversationScreen(
             dismissButton = {
                 TextButton(onClick = { confirmHideFromWeb = false }) {
                     Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    if (confirmReportSpam) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmReportSpam = false },
+            title = { Text(stringResource(R.string.spam_report_title)) },
+            text = { Text(stringResource(R.string.spam_report_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmReportSpam = false
+                    screenScope.launch {
+                        val body = messages.lastOrNull { it.type == 1 }?.message
+                        spamRepository.reportSpam(threadId, recipientPhone, body)
+                        snackbarHostState.showSnackbar(spamReportedMessage)
+                        navController.popBackStack()
+                    }
+                }) {
+                    Text(stringResource(R.string.spam_report_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReportSpam = false }) {
+                    Text(stringResource(R.string.spam_report_cancel))
                 }
             }
         )

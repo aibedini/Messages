@@ -169,6 +169,9 @@ interface SpamBlockPort {
 
     /** Forget the sender pattern when the user says it was not spam. */
     fun forgetBlocked(address: String) = Unit
+
+    /** Learn the style of the reported message; implementations must not store the raw body. */
+    fun learnExample(address: String, body: String?) = Unit
 }
 
 /**
@@ -188,7 +191,11 @@ class SpamRepository(
      * the plan. Reading first is what makes the provenance trustworthy: once the
      * report has added the block, "was it already blocked?" is unanswerable.
      */
-    suspend fun reportSpam(threadId: Long, address: String): SpamReportOutcome {
+    suspend fun reportSpam(
+        threadId: Long,
+        address: String,
+        body: String? = null,
+    ): SpamReportOutcome {
         val normalized = BlocklistRepository.normalize(address)
         if (normalized.isBlank()) {
             return SpamReportOutcome.InvalidAddress
@@ -203,6 +210,7 @@ class SpamRepository(
         if (plan.blockAddress) port.block(address)
         port.markSpam(threadId, plan.blockedByReport, now())
         port.learnBlocked(address)
+        port.learnExample(address, body)
 
         DiagnosticLog.event(
             "SPAM_ACTION",

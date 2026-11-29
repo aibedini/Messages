@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -155,6 +156,8 @@ fun ConversationTopBar(
     /** XR-GA web visibility: this conversation/contact is hidden from the web companion. */
     webHidden: Boolean = false,
     onToggleWebVisibility: () -> Unit = {},
+    /** Explicit "Mark as spam" from the conversation overflow menu. */
+    onReportSpam: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showMenu by remember { mutableStateOf(false) }
@@ -260,6 +263,21 @@ fun ConversationTopBar(
                             onToggleWebVisibility()
                         }
                     )
+                    if (onReportSpam != null) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.list_mark_spam)) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Block,
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                onReportSpam()
+                            }
+                        )
+                    }
                     when (ConversationParticipantActions.primaryContactAction(participant)) {
                         ParticipantContactAction.ADD_TO_CONTACTS -> DropdownMenuItem(
                             text = { Text(stringResource(R.string.conv_add_to_contacts)) },

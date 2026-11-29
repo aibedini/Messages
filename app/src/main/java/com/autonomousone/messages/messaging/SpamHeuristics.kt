@@ -32,6 +32,7 @@ object SpamHeuristics {
     const val KIND_PHISHING = "PHISHING"
     const val KIND_CUSTOM = "CUSTOM_RULE"
     const val KIND_LEARNED = "LEARNED_SENDER"
+    const val KIND_LEARNED_STYLE = "LEARNED_STYLE"
 
     enum class Reason {
         PROMOTIONAL_LANGUAGE,
@@ -43,6 +44,7 @@ object SpamHeuristics {
         OPT_OUT,
         CUSTOM_RULE,
         LEARNED_SENDER,
+        LEARNED_STYLE,
     }
 
     data class Assessment(
@@ -97,6 +99,10 @@ object SpamHeuristics {
         val hasCallToAction = CTA_MARKERS.any { body.contains(it) }
         val hasOptOut = OPT_OUT_MARKERS.any { body.contains(it) }
         val serviceUpdate = SERVICE_UPDATE_MARKERS.any { body.contains(it) }
+        val appPromo = APP_PROMO_MARKERS.any { body.contains(it) }
+        val appStoreLink = APP_STORE_DOMAINS.any { body.contains(it) }
+        val suspiciousLink = SUSPICIOUS_TLDS.any { body.contains(it) } ||
+            IP_URL_PATTERN.containsMatchIn(body)
 
         val reasons = ArrayList<Reason>(6)
         var score = 0f
@@ -128,6 +134,18 @@ object SpamHeuristics {
             score += 0.10f
             reasons += Reason.SERVICE_SENDER
         }
+        if (appPromo) {
+            score += 0.25f
+            reasons += Reason.PROMOTIONAL_LANGUAGE
+        }
+        if (hasLink && appStoreLink) {
+            score += 0.15f
+            reasons += Reason.LINK
+        }
+        if (hasLink && suspiciousLink) {
+            score += 0.15f
+            reasons += Reason.LINK
+        }
         if (hasOptOut) {
             score -= 0.15f
             reasons += Reason.OPT_OUT
@@ -152,6 +170,14 @@ object SpamHeuristics {
             reasons += Reason.LEARNED_SENDER
         }
 
+        // Style learning: hashed token/domain overlap with messages the user explicitly reported.
+        // This is the part that catches new sender IDs running the same campaign copy.
+        val learnedStyle = SpamRules.learnedStyleScore(policy.learnedFeatures, rawBody)
+        if (learnedStyle > 0f) {
+            score += learnedStyle
+            reasons += Reason.LEARNED_STYLE
+        }
+
         return Assessment(
             score = score.coerceIn(0f, 1f),
             reasons = reasons.distinct(),
@@ -163,6 +189,7 @@ object SpamHeuristics {
     fun kind(assessment: Assessment): String = when {
         Reason.CUSTOM_RULE in assessment.reasons -> KIND_CUSTOM
         Reason.PHISHING_LANGUAGE in assessment.reasons -> KIND_PHISHING
+        Reason.LEARNED_STYLE in assessment.reasons -> KIND_LEARNED_STYLE
         Reason.LEARNED_SENDER in assessment.reasons -> KIND_LEARNED
         Reason.PROMOTIONAL_LANGUAGE in assessment.reasons -> KIND_PROMOTION
         else -> KIND_UNKNOWN
@@ -199,11 +226,30 @@ object SpamHeuristics {
     )
 
     private val CTA_MARKERS = listOf(
-        "کلیک", "ثبت نام", "ثبتنام", "خرید", "سفارش", "دانلود", "عضویت",
+        "کلیک", "ثبت نام", "ثبتنام", "خرید", "سفارش", "دانلود", "نصب", "عضویت",
         "دریافت", "ارسال", "پاسخ", "تماس", "شماره را", "لینک",
         "click", "buy", "order", "claim", "subscribe", "register", "download",
         "reply", "call",
     )
+
+    /** App-install / referral campaigns, the most common Iranian SMS ad pattern. */
+    private val APP_PROMO_MARKERS = listOf(
+        "نصب اپلیکیشن", "دانلود اپلیکیشن", "نصب برنامه", "دانلود برنامه",
+        "اپلیکیشن ما", "نسخه جدید اپلیکیشن", "کد معرف", "دعوت دوستان",
+        "کافه بازار", "مایکت", "سیب اپ", "سیبچه", "نصب رایگان",
+        "install our app", "download the app", "referral code", "invite friends",
+    )
+
+    private val APP_STORE_DOMAINS = listOf(
+        "cafebazaar.ir", "myket.ir", "play.google.com", "sibapp.com", "sibche.com",
+        "anardoni.com", "iapps.ir", "app.link", "onelink.me",
+    )
+
+    private val SUSPICIOUS_TLDS = listOf(
+        ".xyz", ".top", ".click", ".tk", ".ml", ".ga", ".cf", ".work",
+    )
+
+    private val IP_URL_PATTERN = Regex("""(?i)https?://\d{1,3}(\.\d{1,3}){3}""")
 
     private val OPT_OUT_MARKERS = listOf(
         "لغو", "unsubscribe", "reply stop", "stop to", "لغو 11", "لغو تبلیغ",

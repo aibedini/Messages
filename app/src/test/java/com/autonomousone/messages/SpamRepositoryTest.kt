@@ -129,6 +129,7 @@ class SpamRepositoryTest {
         val notSpamLearns = mutableListOf<Long>()
         val learnedBlocked = mutableListOf<String>()
         val forgottenBlocked = mutableListOf<String>()
+        val learnedExamples = mutableListOf<Pair<String, String?>>()
 
         /**
          * Trash writes. STRUCTURALLY ALWAYS EMPTY: [SpamBlockPort] exposes no way to
@@ -169,6 +170,10 @@ class SpamRepositoryTest {
         override fun forgetBlocked(address: String) {
             forgottenBlocked += address
         }
+
+        override fun learnExample(address: String, body: String?) {
+            learnedExamples += address to body
+        }
     }
 
     private fun repository(port: FakePort, now: Long = 1_000L) =
@@ -177,12 +182,21 @@ class SpamRepositoryTest {
     @Test
     fun `report blocks the sender, marks the conversation spam and partitions events`() = runBlocking {
         val port = FakePort()
-        val outcome = repository(port).reportSpam(threadId = 42L, address = "09123456789")
+        val outcome = repository(port).reportSpam(
+            threadId = 42L,
+            address = "09123456789",
+            body = "تخفیف ویژه خرید",
+        )
 
         assertTrue(outcome is SpamReportOutcome.Reported)
         assertEquals(listOf("09123456789"), port.blockedAdds)
         assertEquals(listOf(42L to true), port.spamWrites)
         assertEquals(listOf("09123456789"), port.learnedBlocked)
+        assertEquals(
+            "the style example is learned with the sender",
+            listOf("09123456789" to "تخفیف ویژه خرید"),
+            port.learnedExamples
+        )
         assertEquals("notification id is the sender hash", "09123456789".hashCode(), repository(port).notificationIdentity("09123456789"))
     }
 

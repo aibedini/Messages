@@ -67,6 +67,7 @@ class SpamFilterSettings(context: Context) {
         level = level(),
         rules = rules(),
         learnedSenders = SpamLearningStore(appContext).senders(),
+        learnedFeatures = SpamLearningStore(appContext).features(),
     )
 
     private fun saveRules(rules: List<SpamRule>) {
@@ -108,6 +109,31 @@ class SpamLearningStore(context: Context) {
     fun senders(): Set<String> =
         prefs.getStringSet(KEY_SENDERS, emptySet())?.toSet() ?: emptySet()
 
+    /** Hashed style features learned from reported message bodies; never raw text. */
+    @Synchronized
+    fun features(): Set<String> =
+        prefs.getStringSet(KEY_FEATURES, emptySet())?.toSet() ?: emptySet()
+
+    /**
+     * Learn the sender AND the style of one message the user reported. The body is converted to
+     * hashed tokens/domains before storage; the raw body is never persisted here.
+     */
+    @Synchronized
+    fun recordExample(address: String, body: String?) {
+        recordBlocked(address)
+        val incoming = body?.let { SpamRules.featureKeys(it) }.orEmpty()
+        if (incoming.isEmpty()) return
+        val current = features().toMutableSet()
+        val added = incoming.take(MAX_FEATURES_PER_EXAMPLE).filter { current.add(it) }
+        if (added.isEmpty()) return
+        val bounded = if (current.size > MAX_FEATURES) {
+            current.drop(current.size - MAX_FEATURES).toSet()
+        } else {
+            current
+        }
+        prefs.edit().putStringSet(KEY_FEATURES, bounded).commit()
+    }
+
     @Synchronized
     fun recordBlocked(address: String) {
         val key = SpamRules.learnedKey(address) ?: return
@@ -134,12 +160,15 @@ class SpamLearningStore(context: Context) {
 
     @Synchronized
     fun clear() {
-        prefs.edit().remove(KEY_SENDERS).commit()
+        prefs.edit().remove(KEY_SENDERS).remove(KEY_FEATURES).commit()
     }
 
     private companion object {
         const val PREFS = "spam_learning"
         const val KEY_SENDERS = "learned_senders"
+        const val KEY_FEATURES = "learned_features"
         const val MAX_SENDERS = 200
+        const val MAX_FEATURES = 300
+        const val MAX_FEATURES_PER_EXAMPLE = 12
     }
 }

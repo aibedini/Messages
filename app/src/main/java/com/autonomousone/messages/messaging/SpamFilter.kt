@@ -1,6 +1,7 @@
 package com.autonomousone.messages.messaging
 
 import com.autonomousone.messages.utils.DigitNormalizer
+import java.security.MessageDigest
 
 /**
  * User-controlled spam policy, shared by the classifier, notifications and the Spam folder.
@@ -62,6 +63,8 @@ data class SpamPolicy(
     val level: SpamFilterLevel = SpamFilterLevel.NORMAL,
     val rules: List<SpamRule> = emptyList(),
     val learnedSenders: Set<String> = emptySet(),
+    /** Hashed style tokens/domains learned from messages the user reported as spam. */
+    val learnedFeatures: Set<String> = emptySet(),
 )
 
 /** Pure rule matching and Persian/English normalization. No Android, no I/O. */
@@ -160,4 +163,78 @@ object SpamRules {
         }
         return normalized
     }
+
+    /**
+     * Privacy-safe style fingerprint: hashed meaningful tokens plus URL domains. Raw bodies are never
+     * stored. The same function is used when learning a reported message and when scoring a new one.
+     */
+    fun featureKeys(rawBody: String): Set<String> {
+        val body = normalizeText(rawBody)
+        if (body.isBlank()) return emptySet()
+        val keys = linkedSetOf<String>()
+
+        body.split(TOKEN_SPLIT)
+            .asSequence()
+            .map { it.trim() }
+            .filter { token ->
+                token.length >= 3 &&
+                    token !in STOP_WORDS &&
+                    !token.all { it.isDigit() }
+            }
+            .take(MAX_STYLE_TOKENS)
+            .forEach { token -> keys += "t:" + sha256(token) }
+
+        urlPattern.findAll(body).forEach { match ->
+            domainOf(match.value)?.let { keys += "d:$it" }
+        }
+        return keys
+    }
+
+    /**
+     * How strongly a message resembles the user's previously reported spam style.
+     *
+     * A matching domain is the strongest signal. Three shared meaningful tokens are enough to cross
+     * the Normal threshold on their own; two only nudge a message for Strict.
+     */
+    fun learnedStyleScore(learnedFeatures: Set<String>, rawBody: String): Float {
+        if (learnedFeatures.isEmpty()) return 0f
+        val keys = featureKeys(rawBody)
+        if (keys.isEmpty()) return 0f
+        val domainHit = keys.any { it.startsWith("d:") && it in learnedFeatures }
+        if (domainHit) return 0.80f
+        val tokenHits = keys.count { it.startsWith("t:") && it in learnedFeatures }
+        return when {
+            tokenHits >= 3 -> 0.75f
+            tokenHits == 2 -> 0.50f
+            else -> 0f
+        }
+    }
+
+    private fun domainOf(url: String): String? {
+        val cleaned = url.lowercase()
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .removePrefix("www.")
+            .substringBefore('/')
+            .substringBefore('?')
+            .trim()
+        return cleaned.takeIf { it.contains('.') && it.length >= 4 }
+    }
+
+    private fun sha256(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    }
+
+    private val TOKEN_SPLIT = Regex("""[\s.,!?:؛،«»()\[\]"'/\-]+""")
+
+    private const val MAX_STYLE_TOKENS = 16
+
+    private val STOP_WORDS = setOf(
+        "سلام", "درود", "خوب", "خوبی", "برای", "است", "هست", "بود", "شود", "شد",
+        "شما", "من", "ما", "این", "آن", "های", "هایی", "لطف", "لطفا", "ممنون",
+        "تشکر", "باشید", "دارد", "دارم", "کنید", "بکنید", "می", "هم", "یا",
+        "که", "را", "از", "به", "در", "با", "تا", "بر", "و", "ای",
+        "the", "and", "for", "you", "your", "are", "with", "this", "that", "from", "have",
+    )
 }
