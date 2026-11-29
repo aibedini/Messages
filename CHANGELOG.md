@@ -8,6 +8,21 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 ---
 
+## v3.11.23 — 2026-11-29
+
+### ✍️ GOD AI suggestions only fill the composer
+
+- **No send from a suggestion card.** Tapping a GOD AI suggestion (or “Insert into reply”) now only
+  copies the full text into the message box and persists it as a draft. The normal Send button is
+  the only way to send; nothing is auto-sent.
+- **Tap-to-send removed.** The card’s Send button and the direct `sendMessage` path were removed, so
+  the 3.11.20 one-tap chip behavior cannot return.
+- **Editable before sending:** the operator can change the text, re-read it, then press Send.
+- **Web companion:** the web/GOD AI suggestion picker must likewise insert into its composer and
+  never call a send endpoint; this Android build can only guarantee the phone side.
+
+---
+
 ## v3.11.19 — 2026-11-29
 
 ### ↩ Home tab survives a conversation round-trip

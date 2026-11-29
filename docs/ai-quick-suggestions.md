@@ -4,7 +4,7 @@ Feature ID: `app-suggestion-chips` (Android side of GOD AI's
 `POST /api/v1/app/suggestions`). Contract source:
 `god-ai/docs/delivery/v044-app-quick-suggestions.md` §Android.
 
-Status: implemented in the current app build (**versionName 3.11.21**,
+Status: implemented in the current app build (**versionName 3.11.23**,
 branch `release/ai-quick-suggestions-v3.11.20`). Additive only: the existing
 `/cN` quick replies and notification quick-reply actions are untouched.
 This document is the app-side source of truth for the feature.
@@ -21,7 +21,7 @@ inbound (received) SMS, a preview appears above the message composer:
 ┌──────────────────────────────────────────────────────────────┐
 │ 💳 همراه با کارت بانکی                                        │
 │ مشتری گرامی، برای تمدید اشتراک مبلغ … را به کارت … واریز کنید │
-│                                      [ ویرایش ]  [ ارسال ]   │
+│                                      [ درج در کادر پاسخ ]    │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -36,21 +36,15 @@ inbound (received) SMS, a preview appears above the message composer:
 * a card badge («همراه با کارت بانکی» / "Includes bank card") when the backend
   attached a bank card. The badge says only that a card is included — the masked
   digits stay in the suggestion data class (`cardMasked`) and are not painted;
-* exactly two explicit actions:
-  * **«ارسال» / Send** — send the FULL text immediately through the conversation
-    screen's existing `ConversationViewModel.sendMessage(threadId, phone, message)`
-    path (the same optimistic-bubble, delayed-send, SIM-preference and segment
-    machinery the Send button uses; no SMS logic is duplicated in the AI row).
-    After the send the app POSTs the suggestion id to `.../sent`
-    (fire-and-forget), shows the snackbar «پیشنهاد GOD AI ارسال شد», and dismisses
-    that card for the current inbound;
-  * **«ویرایش» / Edit** — copy the FULL text into the composer and dismiss only
-    that card. Nothing is sent; the operator can edit/re-read and then use the
-    normal Send button.
+* exactly one explicit action, and the card body is tappable too:
+  * **tap the card / «درج در کادر پاسخ»** — copy the FULL text into the
+    composer and dismiss only that card. **Nothing is sent.** The operator can
+    edit/re-read and then use the normal Send button. There is no Send button on
+    the card, so a suggestion can never leave the phone directly.
 
 A sent/edited suggestion is not offered again for the same inbound message until
 the newest inbound changes or the user refreshes. There is **no long-press**
-action; the card is send/edit only.
+action; the card is insert-only.
 
 ## 2. Human approval, not automation
 
@@ -69,7 +63,8 @@ GOD AI remains human-in-the-loop. The app:
   slot, so neither the phone context nor the two newest bodies are sent for such
   a thread.
 
-The explicit «ارسال» tap is the approval. Nothing leaves the phone until then.
+The operator's **Send button** is the approval. A suggestion card can only fill the composer; it
+has no send action, and nothing leaves the phone until the operator presses Send.
 
 ## 3. What leaves the phone, and when
 
@@ -83,7 +78,7 @@ is composed/visible:
 | Request | Body | When |
 |---|---|---|
 | `POST <base>/api/v1/app/suggestions` | `{"phone": "<conversation number>", "last_message_id": "<newest inbound id>", "last_inbound": "<newest inbound body>", "last_outbound": "<newest outbound body>"}` — all but `phone` are optional and omitted when unknown/blank; the two bodies are trimmed and capped at 2000 characters | screen opened, newest inbound/outbound changed, or refresh tapped — after an 800 ms debounce |
-| `POST <base>/api/v1/app/suggestions/{id}/sent` | empty body | once per human tap, after the SMS send call |
+| `POST <base>/api/v1/app/suggestions/{id}/sent` | empty body | no longer called by this build; a card cannot send, so there is no pre-send/sent event. The server may keep the route for older clients. |
 
 What is sent: **the phone number of the open conversation** (the backend needs
 it to resolve the SMS conversation), the optional provider message id, and — since
@@ -102,7 +97,7 @@ or the exception class name.
 
 The response can contain the **full bank-card number** inside the suggestion
 text (backend card-rotation behaviour). That text lives only in memory, in the
-optimistic outbound SMS after the operator taps, and — at most — in the encrypted
+optimistic outbound SMS after the operator presses Send, and — at most — in the encrypted
 last-suggestion cache (see §5). It is never logged and never written in
 plaintext.
 
@@ -204,7 +199,7 @@ The settings section states this unambiguously with a chip — «فعال و آ�
 | `messaging/AiSuggestionsPreferences.kt` | SharedPreferences settings, Keystore-encrypted token/cache, `isConfigured` (no decrypt) |
 | `messaging/AiSuggestionsClient.kt` | `HttpURLConnection` fetch/feedback/probe (`POST /api/v1/app/probe`, empty `{}` body), IO dispatcher, timeouts, class-only logs, quiet failures |
 | `ui/screens/SettingsScreen.kt` | «GOD AI» settings section: switch, user-typed URL, masked saved-token state + change/remove, Save, Test connection, configured chip and probe status banner |
-| `ui/screens/ConversationScreen.kt` | debounced fetch (with the phone's newest inbound/outbound bodies as local thread context) + full-width wrapped preview card + «ارسال» via the existing ViewModel send path + feedback + snackbar + «ویرایش» fills the composer without sending |
+| `ui/screens/ConversationScreen.kt` | debounced fetch (with the phone's newest inbound/outbound bodies as local thread context) + full-width wrapped preview card; a card tap or “Insert into reply” fills the composer, persists the draft and **never sends** |
 | `res/values/strings.xml`, `res/values-fa/strings.xml` | fa + en strings (RTL-safe) |
 | `app/src/test/java/com/autonomousone/messages/AiSuggestionsProtocolTest.kt` | JVM unit tests (URL/JSON/config/redaction/cache + probe URL and status mapping + blank-URL rule) |
 
@@ -219,5 +214,5 @@ The unit tests are pure JVM (no Robolectric, no network); the APK is a debug
 build for device testing. End-to-end verification (signed-in backend, real
 token, real inbound SMS, card present in the response) is a device-only step:
 set the URL + token in Settings, tap Test connection, open a conversation with a
-new inbound message, wait for the chip, tap it, confirm the SMS and the
-`/sent` feedback in the GOD AI counts-only audit.
+new inbound message, wait for the card, tap it, confirm the text appears in the
+composer (editable) and **no SMS is sent**, then press Send yourself.

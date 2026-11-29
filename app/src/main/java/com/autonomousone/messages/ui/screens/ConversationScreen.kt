@@ -1440,7 +1440,7 @@ fun ConversationScreen(
             // Ids already sent this conversation/inbound: a refresh must not offer the
             // same card-bearing reply a second time.
             var aiDismissedIds by remember(aiInboundId) { mutableStateOf(emptySet<String>()) }
-            val aiSentMessage = stringResource(R.string.ai_suggestions_sent)
+            val aiInsertedMessage = stringResource(R.string.ai_suggestions_inserted)
 
             // Instant paint from the encrypted last-suggestion cache (same conversation +
             // same newest inbound only). IO: the cache is Keystore-encrypted.
@@ -1533,49 +1533,19 @@ fun ConversationScreen(
                         }
                     }
                     // ONE full-width card per suggestion: the COMPLETE reply is wrapped
-                    // and readable (no maxLines, no ellipsis, no horizontal scrolling),
-                    // so the operator can review it before choosing «ارسال» or «ویرایش».
+                    // and readable (no maxLines, no ellipsis, no horizontal scrolling).
+                    // A card tap INSERTS the text into the composer; it never sends.
                     aiSuggestions.forEach { suggestion ->
                         AiSuggestionPreviewCard(
                             suggestion = suggestion,
-                            onSend = {
-                                val destination =
-                                    if (recipientPhone.isNotBlank()) recipientPhone else phone
-                                if (destination.isNotBlank()) {
-                                    // THE existing send path — no SMS logic is duplicated
-                                    // here. The explicit «ارسال» button is the approval.
-                                    viewModel.sendMessage(
-                                        threadId = threadId,
-                                        phone = destination,
-                                        message = suggestion.text
-                                    )
-                                    // Card-rotation feedback AFTER the send; best-effort.
-                                    AiSuggestionsClient.feedback(
-                                        context = context.applicationContext,
-                                        suggestionId = suggestion.id
-                                    )
-                                    aiDismissedIds = aiDismissedIds + suggestion.id
-                                    aiSuggestions =
-                                        aiSuggestions.filterNot { it.id == suggestion.id }
-                                    screenScope.launch {
-                                        runCatching {
-                                            withTimeoutOrNull(1_000) {
-                                                listState.animateScrollToItem(0)
-                                            }
-                                        }
-                                    }
-                                    screenScope.launch {
-                                        snackbarHostState.showSnackbar(aiSentMessage)
-                                    }
-                                }
-                            },
-                            // «ویرایش»: copy the FULL text into the composer and dismiss
-                            // only this card. Nothing is sent here — the operator edits,
-                            // re-reads, then uses the normal Send button.
                             onEdit = {
                                 message = suggestion.text
+                                draftRepo.set(draftKey, message)
                                 aiDismissedIds = aiDismissedIds + suggestion.id
                                 aiSuggestions = aiSuggestions.filterNot { it.id == suggestion.id }
+                                screenScope.launch {
+                                    snackbarHostState.showSnackbar(aiInsertedMessage)
+                                }
                             }
                         )
                     }
@@ -2563,11 +2533,12 @@ private fun QuietConversationSkeleton() {
 @Composable
 private fun AiSuggestionPreviewCard(
     suggestion: AiSuggestion,
-    onSend: () -> Unit,
     onEdit: () -> Unit
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onEdit),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
         tonalElevation = 1.dp
@@ -2615,12 +2586,6 @@ private fun AiSuggestionPreviewCard(
             ) {
                 TextButton(onClick = onEdit) {
                     Text(stringResource(R.string.ai_suggestions_edit_action))
-                }
-                Button(
-                    onClick = onSend,
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
-                ) {
-                    Text(stringResource(R.string.ai_suggestions_send_action))
                 }
             }
         }
