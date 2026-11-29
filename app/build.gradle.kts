@@ -45,10 +45,10 @@ android {
         minSdk = 26
         targetSdk = 36
 
-        // v3.11.18: quarantine-only spam + select-all/bulk spam — patch release
-        // (176 / 3.11.18 follows 175 / 3.11.17).
-        versionCode = 176
-        versionName = "3.11.18"
+        // v3.11.19: remember the active Home tab/category across navigation — patch release
+        // (177 / 3.11.19 follows 176 / 3.11.18).
+        versionCode = 177
+        versionName = "3.11.19"
 
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

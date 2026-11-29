@@ -8,6 +8,18 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 ---
 
+## v3.11.19 — 2026-11-29
+
+### ↩ Home tab survives a conversation round-trip
+
+- **Open a conversation from Unread → Back stays on Unread**, not All. The active Home tab
+  (All / Unread / Archived / Spam) now lives in `HomeViewModel`, which survives the pushed
+  conversation destination.
+- **The Smart Category chip survives too** (e.g. Promotions stays Promotions after Back).
+- No database or message state is involved; this is only screen state retention.
+
+---
+
 ## v3.11.18 — 2026-11-29
 
 ### 🧹 Spam is quarantine-only + bulk actions

@@ -119,9 +119,8 @@ fun HomeScreen(
     }
 
     var search by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf(ConversationFilter.All) }
-    // FEATURE 12: null = every category (All). Owned here, filtered in the VM.
-    var selectedCategory by remember { mutableStateOf<CategoryFilter?>(null) }
+    val selectedFilter = viewModel.selectedFilter
+    val selectedCategory = viewModel.selectedCategory
 
     // ── FEATURE 9/10: multi-select + bulk actions ─────────────────────────────
     // The selection lives in the ViewModel, so a Room refresh cannot drop it;
@@ -367,7 +366,7 @@ fun HomeScreen(
                 placeholderText = stringResource(R.string.home_search_hint)
             )
 
-            HomeFilterBar(selected = selectedFilter, onSelect = { selectedFilter = it })
+            HomeFilterBar(selected = selectedFilter, onSelect = { viewModel.selectFilter(it) })
 
             // FEATURE 12 — Smart Categories (additive): a second, independently
             // selected axis under the All/Unread/Archived tabs. Spam is its own
@@ -376,7 +375,7 @@ fun HomeScreen(
                 CategoryFilterBar(
                     selected = selectedCategory,
                     counts = viewModel.smartCategoryCounts(),
-                    onSelect = { selectedCategory = it }
+                    onSelect = { viewModel.selectCategory(it) }
                 )
             }
 

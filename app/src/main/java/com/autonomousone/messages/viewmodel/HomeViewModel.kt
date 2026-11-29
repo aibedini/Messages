@@ -35,6 +35,7 @@ import com.autonomousone.messages.repository.SpamRepository
 import com.autonomousone.messages.repository.ThreadMessageCache
 import com.autonomousone.messages.repository.ThreadSnippet
 import com.autonomousone.messages.ui.home.CategoryFilter
+import com.autonomousone.messages.ui.home.ConversationFilter
 import com.autonomousone.messages.repository.ConversationCategoryResolver
 import com.autonomousone.messages.ui.selection.SelectionState
 import com.autonomousone.messages.utils.DiagnosticLog
@@ -1386,6 +1387,25 @@ class HomeViewModel(
      */
     var selection by mutableStateOf(SelectionState.idle<Long>())
         private set
+
+    /**
+     * The active Home tab. Kept in the ViewModel, not `remember`, so opening a conversation and
+     * pressing Back returns to the SAME tab (Unread/Archived/Spam) instead of resetting to All.
+     */
+    var selectedFilter by mutableStateOf(ConversationFilter.All)
+        private set
+
+    /** The active Smart Categories chip; also survives a conversation round-trip. */
+    var selectedCategory by mutableStateOf<CategoryFilter?>(null)
+        private set
+
+    fun selectFilter(filter: ConversationFilter) {
+        selectedFilter = filter
+    }
+
+    fun selectCategory(filter: CategoryFilter?) {
+        selectedCategory = filter
+    }
 
     /** True while a bulk action is in flight (progress indicator + disabled actions). */
     var bulkInProgress by mutableStateOf(false)
