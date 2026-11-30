@@ -1,10 +1,10 @@
-# GOD AI quick suggestions in the Messages app — v0.44 (settings UX v0.45, full-text preview + local context v0.45b)
+# GOD AI quick suggestions in the Messages app — v0.44 (settings UX v0.45, full-text preview + local context v0.45b, live auto-provisioning + privacy-safe context v0.49)
 
 Feature ID: `app-suggestion-chips` (Android side of GOD AI's
 `POST /api/v1/app/suggestions`). Contract source:
 `god-ai/docs/delivery/v044-app-quick-suggestions.md` §Android.
 
-Status: implemented in the current app build (**versionName 3.11.23**,
+Status: implemented in the current app build (**versionName 3.11.25**,
 branch `release/ai-quick-suggestions-v3.11.20`). Additive only: the existing
 `/cN` quick replies and notification quick-reply actions are untouched.
 This document is the app-side source of truth for the feature.
@@ -57,11 +57,15 @@ GOD AI remains human-in-the-loop. The app:
 * drops any suggestion with `needs_human = true` (GOD AI itself abstained):
   `AiSuggestionsProtocol.sendable()` filters those rows so they can never be
   shown as a one-tap reply;
-* never requests or shows a suggestion for a **LOCAL_ONLY** conversation
-  (OTP/bank/user-blacklisted, ADR-006): the conversation screen re-uses the same
-  `ThreadLocalOnlyPolicy` firewall verdict that hides the in-thread suggestion
-  slot, so neither the phone context nor the two newest bodies are sent for such
-  a thread.
+* never sends a **LOCAL_ONLY** body (OTP/bank/user-blacklisted, ADR-006): the
+  conversation screen re-uses the same `ThreadLocalOnlyPolicy` firewall verdict
+  that hides the in-thread suggestion slot. v0.49 selects the newest inbound and
+  the newest outbound whose body is **NOT** LOCAL_ONLY, so a bank receipt or OTP
+  can never become `last_inbound`/`last_outbound`; a thread with no usable
+  inbound behaves exactly as before (no request, no row) — fail closed.
+* v0.49 does not *hide* the whole row just because a LOCAL_ONLY receipt is the
+  newest inbound: the real customer follow-up underneath it still produces the
+  suggestion, and no bank/OTP text leaves the phone.
 
 The operator's **Send button** is the approval. A suggestion card can only fill the composer; it
 has no send action, and nothing leaves the phone until the operator presses Send.
@@ -77,7 +81,8 @@ is composed/visible:
 
 | Request | Body | When |
 |---|---|---|
-| `POST <base>/api/v1/app/suggestions` | `{"phone": "<conversation number>", "last_message_id": "<newest inbound id>", "last_inbound": "<newest inbound body>", "last_outbound": "<newest outbound body>"}` — all but `phone` are optional and omitted when unknown/blank; the two bodies are trimmed and capped at 2000 characters | screen opened, newest inbound/outbound changed, or refresh tapped — after an 800 ms debounce |
+| `POST <base>/api/v1/app/suggestions` | `{"phone": "<conversation number>", "last_message_id": "<newest usable inbound id>", "last_inbound": "<newest NON-LOCAL_ONLY inbound body>", "last_outbound": "<newest NON-LOCAL_ONLY outbound body>"}` — all but `phone` are optional and omitted when unknown/blank; the two bodies are trimmed and capped at 2000 characters | screen opened, the newest usable inbound/outbound changed, or refresh tapped — after an 800 ms debounce |
+| `GET <base>/api/v1/app/live-config` | none (no phone, no message) | Settings → GOD AI: section opened while configured, a successful Save, or a successful **Test connection** — ONE debounced background call (v0.49, see §4.1). The bearer is the same token; the response carries the live-webhook URL + HMAC secret, which are stored in GatewayPreferences (secret encrypted) and never rendered or logged |
 | `POST <base>/api/v1/app/suggestions/{id}/sent` | empty body | no longer called by this build; a card cannot send, so there is no pre-send/sent event. The server may keep the route for older clients. |
 
 What is sent: **the phone number of the open conversation** (the backend needs
@@ -111,6 +116,30 @@ plaintext.
 | **Save** | persists switch/URL/token; shows a compact inline confirmation (no toast). |
 | **تست اتصال / Test connection** | one real HTTPS POST to the dedicated `POST <base>/api/v1/app/probe` route with the usual bearer and an empty JSON body. The backend answers 200 `{"ok":true,"configured":true}` for a valid token, 401 for a rejected token, 503 when it has no app token configured. The result renders as ONE status card below the fields: green check «اتصال برقرار است و توکن معتبر است», red shield «توکن رد شد؛ توکن را بررسی کنید», amber «سرور در دسترس نیست؛ آدرس/اینترنت را بررسی کنید», neutral for disabled/not-configured and for unexpected HTTP statuses (shown with the code). No phone number and no conversation data are sent; the old fake-phone suggestions probe was removed. |
 
+### 4.1 Automatic live-inbound provisioning (v0.49)
+
+Suggestions and the live webhook use the SAME GOD AI deployment and token, so the
+app now configures the webhook itself — the owner never types the Gateway URL or
+secret (the manual card is not even exposed in the current build). After a
+successful Save, a successful Test connection, or simply opening this section
+while configured, the app makes ONE debounced background
+`GET <base>/api/v1/app/live-config` (8 s connect / 12 s read, same bearer) and,
+only when the current stored values are **blank or exactly equal to the server
+values**, writes them through the existing `GatewayPreferences` setters (the
+secret stays Keystore-encrypted; the URL stays plain and is never rendered with
+the secret).
+
+* idempotent: an already-matching pair writes nothing; a non-blank manual value
+  that differs is **never overwritten** (the plan reports a manual conflict);
+* user consent is untouched: the live webhook still requires accepted Gateway
+  consent + an enabled gateway (`GatewayAccessPolicy.canTransmit`), and the
+  status line says so instead of enabling anything;
+* one clear status line: green «همگام‌سازی زنده فعال شد» (live sync active),
+  amber «برای همگام‌سازی زنده، Gateway را فعال کنید» (gateway off), neutral
+  "manual settings kept" / "automatic live sync unavailable" (e.g. 503 — the
+  server has no live-webhook secret yet); the secret is never displayed;
+* failure codes are class-only in logcat (`live-config status=<code>`).
+
 Configuration is considered **configured** only when all three hold:
 enabled **and** a token is stored **and** the base URL is a real
 `https://` URL (`AiSuggestionsPreferences.isConfigured`). Until then the
@@ -135,6 +164,10 @@ The settings section states this unambiguously with a chip — «فعال و آ�
   `hasToken`/`isConfigured`, which do not decrypt. Token-level logging does not
   exist in the feature at all: no `Log.*` call in the client or preferences ever
   receives the token or a response body.
+* v0.49 live-config secret: fetched on IO, written only through
+  `GatewayPreferences.webhookSecret` (Keystore-encrypted via the existing
+  `SecureStore` fail-closed path), compared on IO, never logged, never returned
+  to the UI. A manual Gateway webhook value is never overwritten by the sync.
 * The UI never displays the saved token again (leak-by-shoulder mitigation): a
   stored token is painted as a fixed read-only mask in a locked field, and the
   change flow starts from an empty password field (`PasswordVisualTransformation`).
@@ -167,6 +200,11 @@ The settings section states this unambiguously with a chip — «فعال و آ�
 * If the backend is undeployed, misconfigured, or the token is wrong, the row is
   simply absent — the operator sees no error. Use Settings → Test connection to
   diagnose.
+* Automatic live sync needs a backend that serves
+  `GET /api/v1/app/live-config` and has `GOD_MESSAGES_WEBHOOK_SECRET` set. A 503
+  (or any failure) is neutral in Settings and changes nothing: manual Gateway
+  configuration, if any, keeps working. Real-time delivery additionally requires
+  accepted gateway consent + an enabled gateway; the status line states that.
 * The "test connection" request hits the dedicated `/api/v1/app/probe` route and
   proves reachability + token acceptance only (200/401/503); a 404 means the
   deployed backend predates v0.45 and is shown as an unexpected status with its
@@ -197,18 +235,28 @@ The settings section states this unambiguously with a chip — «فعال و آ�
 |---|---|
 | `messaging/AiSuggestionsProtocol.kt` | pure JVM logic: URL building (suggestions/feedback/probe), probe HTTP status mapping, tolerant response mapping, `needs_human` filter, request body, encrypted-cache payload, safe `toString` redaction, "no compiled-in default URL" normalisation |
 | `messaging/AiSuggestionsPreferences.kt` | SharedPreferences settings, Keystore-encrypted token/cache, `isConfigured` (no decrypt) |
-| `messaging/AiSuggestionsClient.kt` | `HttpURLConnection` fetch/feedback/probe (`POST /api/v1/app/probe`, empty `{}` body), IO dispatcher, timeouts, class-only logs, quiet failures |
-| `ui/screens/SettingsScreen.kt` | «GOD AI» settings section: switch, user-typed URL, masked saved-token state + change/remove, Save, Test connection, configured chip and probe status banner |
-| `ui/screens/ConversationScreen.kt` | debounced fetch (with the phone's newest inbound/outbound bodies as local thread context) + full-width wrapped preview card; a card tap or “Insert into reply” fills the composer, persists the draft and **never sends** |
-| `res/values/strings.xml`, `res/values-fa/strings.xml` | fa + en strings (RTL-safe) |
+| `messaging/AiSuggestionsClient.kt` | `HttpURLConnection` fetch/feedback/probe + v0.49 `GET /api/v1/app/live-config`, IO dispatcher, timeouts, class-only logs, quiet failures |
+| `messaging/AiLiveConfigProtocol.kt` | v0.49 pure JVM logic: live-config URL, fail-closed response parse, status→failure-code mapping, idempotent provisioning plan (never overwrite a manual webhook value); redacted data holders |
+| `messaging/AiLiveWebhookProvisioner.kt` | v0.49 one background provisioning pass: fetch live-config, plan, write through `GatewayPreferences` (secret Keystore-encrypted), report `AiLiveSyncStatus` (synced / gateway off / manual kept / unavailable) |
+| `messaging/AiThreadContextSelector.kt` | v0.49 pure privacy-safe context picker: newest inbound/outbound that are NOT LOCAL_ONLY; no usable inbound → empty (no fetch/row) |
+| `ui/screens/SettingsScreen.kt` | «GOD AI» settings section: switch, user-typed URL, masked saved-token state + change/remove, Save, Test connection, configured chip, probe banner + v0.49 live-sync status line and debounced auto-provisioning trigger |
+| `ui/screens/ConversationScreen.kt` | debounced fetch (with the phone's newest NON-LOCAL_ONLY inbound/outbound bodies as local thread context) + full-width wrapped preview card; a card tap or “Insert into reply” fills the composer, persists the draft and **never sends** |
+| `res/values/strings.xml`, `res/values-fa/strings.xml` | fa + en strings (RTL-safe), incl. the four v0.49 live-sync status lines |
 | `app/src/test/java/com/autonomousone/messages/AiSuggestionsProtocolTest.kt` | JVM unit tests (URL/JSON/config/redaction/cache + probe URL and status mapping + blank-URL rule) |
+| `app/src/test/java/com/autonomousone/messages/AiSuggestionsLiveConfigTest.kt` | v0.49 JVM tests: live-config URL/parse/status mapping + provisioning plan (manual values never overwritten) |
+| `app/src/test/java/com/autonomousone/messages/AiSuggestionsThreadContextTest.kt` | v0.49 JVM tests: bank receipt on top is skipped; newest usable inbound/outbound win; no usable inbound → nothing sent; redacted toString |
 
 ## 9. Verification
 
 ```
-./gradlew :app:testDebugUnitTest --tests '*AiSuggest*'
+./gradlew :app:testDebugUnitTest --tests '*AiSuggest*' --tests '*Webhook*'
 ./gradlew :app:assembleDebug
 ```
+
+v0.49 adds `AiSuggestionsLiveConfigTest` (URL/parse/status/provisioning plan) and
+`AiSuggestionsThreadContextTest` (privacy-safe context selection) to the same JVM run;
+`WebhookPolicyTest` is unchanged and still proves the transmission gates the live sync
+relies on. The debug APK is for device testing only.
 
 The unit tests are pure JVM (no Robolectric, no network); the APK is a debug
 build for device testing. End-to-end verification (signed-in backend, real

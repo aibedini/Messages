@@ -161,6 +161,40 @@ so there is no second path to the webhook. If a future producer bypasses the
 dispatcher it must repeat the blocked check (the dispatcher's "silent handling"
 return is the only gate).
 
+### 4.4 v0.49 — automatic provisioning (no manual Gateway setup)
+
+The owner never has to type the Webhook URL/secret by hand. Once Settings → GOD AI is
+configured, the app fetches them from GOD AI itself with the SAME scoped bearer token
+used by suggestions/probe (the route is token-gated, not gateway-gated):
+
+```
+GET <GOD AI base>/api/v1/app/live-config
+Authorization: Bearer <GOD_APP_SUGGEST_TOKEN>
+```
+
+200 returns `{"ok":true,"enabled":true,"webhook_url":"https://…/god-webhook/sms","webhook_secret":"…"}`;
+401 means a rejected token; 503 means the server has no `GOD_MESSAGES_WEBHOOK_SECRET`
+configured yet. The client keeps the same 8 s connect / 12 s read timeouts, the same
+bounded 64 KiB response read and the class-only logging contract; neither the URL nor the
+secret is ever logged, and the secret is never returned to the UI.
+
+The app calls it at most once per debounced burst (GOD AI section opened while configured,
+a successful Save, or a successful Test connection), then:
+
+* writes URL+secret only when the stored values are blank or EXACTLY equal to the
+  server's (idempotent). A non-blank manual value that differs is never overwritten —
+  the status line says the manual settings were kept;
+* stores the URL through `GatewayPreferences.webhookUrl` (plain, as today) and the secret
+  through `GatewayPreferences.webhookSecret` (Android Keystore, fail-closed SecureStore) —
+  identical to a manually entered secret, so the 4.1 gates and HMAC signing are
+  unchanged;
+* does NOT touch consent or gateway state. The 4.1 gates still apply, so without
+  accepted consent / an enabled gateway the settings line is
+  «برای همگام‌سازی زنده، Gateway را فعال کنید» and nothing is silently enabled;
+* shows exactly one status line: green «همگام‌سازی زنده فعال شد» on success, that amber
+  gateway hint, or a neutral "manual settings kept" / "automatic live sync unavailable"
+  (503/network).
+
 ## 5. Wire contract
 
 ### 5.1 Request
@@ -305,20 +339,26 @@ set); prefer shipping a correctly signed release APK, or ask the owner first.
 
 1. Accept the SMS Gateway consent in the app (Settings → Gateway) and enable the
    gateway. Without both, no webhook is sent.
-2. Set the **Webhook URL** to the GOD AI receiver's public HTTPS endpoint
-   (contract: `POST /api/v1/webhooks/messages/sms`; the actual public URL is
-   published by the GOD AI deployment, e.g. behind `https://evechat.rooteamir.ir/god-webhook/`).
-3. Set the **Webhook secret** to exactly `GOD_MESSAGES_WEBHOOK_SECRET` on the
-   GOD AI side.
-4. Nothing else. No new permissions, services or settings screens are added by
-   v0.41.
+2. **v0.49: do nothing else.** Once Settings → GOD AI is configured the app fetches
+   both the **Webhook URL** (the GOD AI receiver's public HTTPS endpoint, e.g.
+   `https://evechat.rooteam.ir/god-webhook/sms`) and the **Webhook secret**
+   (`GOD_MESSAGES_WEBHOOK_SECRET` on the GOD AI side) from
+   `GET /api/v1/app/live-config` and stores them idempotently (see 4.4). The GOD AI
+   settings section shows the sync status line. The old manual card is not exposed in
+   the current build; a value that was already set by hand is preserved and never
+   overwritten unless it exactly matches the server's.
+3. No new permissions, services or settings screens are added by v0.41/v0.49.
 
 ## 9. Remaining device-only verification
 
 Not verifiable by `assembleDebug` / JVM tests; needs the real phone + receiver:
 
-1. Configure URL + secret on a device build; send an SMS; confirm the receiver
-   stores exactly one message and the phone's `threadId`/body match.
+1. On a device build, configure Settings → GOD AI (URL + token + switch ON) and
+   open that section: the status line must become «همگام‌سازی زنده فعال شد» (or the
+   amber gateway hint when consent is missing / the gateway is off), and
+   Gateway → Incoming SMS Webhook must now hold the server's URL + secret without
+   the owner typing either. Then send an SMS; confirm the receiver stores exactly one
+   message and the phone's `threadId`/body match.
 2. Archive (HIDE) the sending conversation, send another SMS → **no** POST
    arrives and logcat shows only `webhook_skipped_archived` (no body/number).
 3. Block the sender, send an SMS → no POST (dispatcher gate).

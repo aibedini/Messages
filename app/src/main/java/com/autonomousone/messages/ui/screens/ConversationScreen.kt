@@ -133,7 +133,8 @@ import com.autonomousone.messages.event.SmsEventBus
 import com.autonomousone.messages.messaging.AiSuggestion
 import com.autonomousone.messages.messaging.AiSuggestionsClient
 import com.autonomousone.messages.messaging.AiSuggestionsPreferences
-import com.autonomousone.messages.messaging.AiSuggestionsProtocol
+import com.autonomousone.messages.messaging.AiThreadContextSelector
+import com.autonomousone.messages.messaging.AiThreadMessage
 import com.autonomousone.messages.messaging.MessagingPreferences
 import com.autonomousone.messages.messaging.SimNumberFormat
 import com.autonomousone.messages.model.Sms
@@ -1404,34 +1405,41 @@ fun ConversationScreen(
             // Nothing is ever sent automatically and nothing polls in the background.
             val aiPrefs = remember { AiSuggestionsPreferences(context) }
             val aiConfigured = remember { aiPrefs.isConfigured }
-            // The phone's OWN newest thread context (v0.45b). GOD AI's SMS import can
-            // lag the handset, so these two bodies are the authority for the server's
-            // intent selection: a bare «بله» after our renewal prompt gets the renewal
-            // card reply even while the imported conversation still ends with «ممنون».
-            val aiNewestInbound by remember {
+            // The phone's OWN newest thread context (v0.45b / v0.49). GOD AI's SMS import can
+            // lag the handset, so these two bodies are the authority for the server's intent
+            // selection: a bare «بله» after our renewal prompt gets the renewal card reply even
+            // while the imported conversation still ends with «ممنون».
+            //
+            // v0.49 privacy fix: the picker walks back from the newest row to the newest
+            // inbound/outbound whose body is NOT LOCAL_ONLY (ADR-006). A bank-transfer receipt or
+            // an OTP is LOCAL_ONLY and must never become last_inbound: before this change such a
+            // receipt shadowed the customer's real follow-up, hid the row and poisoned the
+            // server intent with a bank body. Only bodies that pass the SAME firewall policy are
+            // sent; a thread with no usable inbound behaves exactly as today (no fetch, no row).
+            val aiThreadContext by remember {
                 derivedStateOf {
-                    messages.lastOrNull { it.type == AiSuggestionsProtocol.SMS_TYPE_INBOX }
+                    AiThreadContextSelector.select(
+                        messages = messages.map { sms ->
+                            AiThreadMessage(
+                                id = sms.id,
+                                type = sms.type,
+                                sender = sms.sender,
+                                body = sms.message
+                            )
+                        },
+                        isLocalOnly = { message ->
+                            ThreadLocalOnlyPolicy.isLocalOnly(
+                                sender = message.sender,
+                                body = message.body,
+                                prefs = suggestionPrivacyPrefs
+                            )
+                        }
+                    )
                 }
             }
-            val aiNewestOutbound by remember {
-                derivedStateOf {
-                    messages.lastOrNull { it.type == AiSuggestionsProtocol.SMS_TYPE_SENT }
-                }
-            }
-            val aiInboundId = aiNewestInbound?.id
-            val aiInboundBody = aiNewestInbound?.message
-            val aiOutboundBody = aiNewestOutbound?.message
-            // ADR-006 firewall: an OTP/bank/user-blacklisted conversation is LOCAL_ONLY and its
-            // text must never leave the device. v0.45b now sends the newest bodies as context,
-            // so this preview re-uses the SAME policy that hides the in-thread suggestion slot:
-            // no fetch, no row, no bodies (fail closed).
-            val aiThreadLocalOnly = aiNewestInbound?.let { newest ->
-                ThreadLocalOnlyPolicy.isLocalOnly(
-                    sender = newest.sender,
-                    body = newest.message,
-                    prefs = suggestionPrivacyPrefs
-                )
-            } ?: false
+            val aiInboundId = aiThreadContext.inboundId
+            val aiInboundBody = aiThreadContext.inboundBody
+            val aiOutboundBody = aiThreadContext.outboundBody
             var aiSuggestions by remember {
                 mutableStateOf<List<AiSuggestion>>(emptyList())
             }
@@ -1444,9 +1452,9 @@ fun ConversationScreen(
 
             // Instant paint from the encrypted last-suggestion cache (same conversation +
             // same newest inbound only). IO: the cache is Keystore-encrypted.
-            LaunchedEffect(aiConfigured, aiInboundId, aiThreadLocalOnly, recipientPhone) {
+            LaunchedEffect(aiConfigured, aiInboundId, recipientPhone) {
                 val cached = if (!aiConfigured || aiInboundId == null ||
-                    aiThreadLocalOnly || recipientPhone.isBlank()
+                    recipientPhone.isBlank()
                 ) {
                     emptyList()
                 } else {
@@ -1465,13 +1473,10 @@ fun ConversationScreen(
                 aiInboundId,
                 aiInboundBody,
                 aiOutboundBody,
-                aiThreadLocalOnly,
                 aiRefreshTick,
                 recipientPhone
             ) {
-                if (!aiConfigured || aiInboundId == null ||
-                    aiThreadLocalOnly || recipientPhone.isBlank()
-                ) {
+                if (!aiConfigured || aiInboundId == null || recipientPhone.isBlank()) {
                     aiLoading = false
                 } else {
                     delay(800)
@@ -1492,7 +1497,7 @@ fun ConversationScreen(
                 }
             }
 
-            if (aiConfigured && !aiThreadLocalOnly && aiSuggestions.isNotEmpty()) {
+            if (aiConfigured && aiInboundId != null && aiSuggestions.isNotEmpty()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

@@ -174,6 +174,50 @@ object AiSuggestionsClient {
         }
     }
 
+    /**
+     * v0.49: fetches the live inbound webhook URL + HMAC secret from
+     * GET <base>/api/v1/app/live-config with the same bearer token as suggestions/probe.
+     *
+     * The secret is used only to be written into [com.autonomousone.messages.gateway.GatewayPreferences]
+     * (Keystore-encrypted there); it is never logged and never returned to the UI. 8 s connect /
+     * 12 s read, the same bounded 64 KiB read as every other call, HTTPS-only base URL enforced by
+     * [AiSuggestionsPreferences.isConfigured].
+     *
+     * @return success with a validated [AiLiveWebhookConfig] (the pure
+     *   [AiLiveConfigProtocol.parse] rejects a disabled/malformed/non-HTTPS/blank-secret body), or
+     *   failure with a quiet [AiSuggestionsException] code: "not_configured", "network",
+     *   "http_<status>" or "invalid_config".
+     */
+    suspend fun fetchLiveConfig(context: Context): Result<AiLiveWebhookConfig> =
+        withContext(Dispatchers.IO) {
+            try {
+                val prefs = AiSuggestionsPreferences(context.applicationContext)
+                if (!prefs.isConfigured) {
+                    return@withContext Result.failure(AiSuggestionsException("not_configured"))
+                }
+                val config = prefs.readConfig()
+                val response = getJson(
+                    url = AiLiveConfigProtocol.liveConfigUrl(config.baseUrl),
+                    bearer = config.token
+                )
+                val failureCode = AiLiveConfigProtocol.failureCode(response.status)
+                if (failureCode != null) {
+                    // Class-only log: a status is not content, and the URL is never logged.
+                    Log.i(TAG, "live-config status=" + response.status)
+                    return@withContext Result.failure(AiSuggestionsException(failureCode))
+                }
+                val parsed = AiLiveConfigProtocol.parse(response.body)
+                    ?: return@withContext Result.failure(
+                        AiSuggestionsException("invalid_config")
+                    )
+                Result.success(parsed)
+            } catch (t: Throwable) {
+                // Class name only — exception messages from URL/HTTP code can echo the URL.
+                Log.i(TAG, "live-config failed " + t.javaClass.simpleName)
+                Result.failure(AiSuggestionsException("network"))
+            }
+        }
+
     private data class HttpResult(val status: Int, val body: String)
 
     private fun postJson(url: String, bearer: String, body: String?): HttpResult = try {
@@ -197,6 +241,30 @@ object AiSuggestionsClient {
                 connection.setFixedLengthStreamingMode(bytes.size)
                 connection.outputStream.use { it.write(bytes) }
             }
+            val status = connection.responseCode
+            val stream: InputStream? =
+                if (status in 200..299) connection.inputStream else connection.errorStream
+            HttpResult(status, readBounded(stream))
+        } finally {
+            connection.disconnect()
+        }
+    } catch (t: Throwable) {
+        HttpResult(0, "")
+    }
+
+    /**
+     * Bounded GET for the token-only routes (v0.49 live-config). Same timeouts, no redirects, the
+     * bearer in the header only; the response body is read with [readBounded].
+     */
+    private fun getJson(url: String, bearer: String): HttpResult = try {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = CONNECT_TIMEOUT_MS
+            connection.readTimeout = READ_TIMEOUT_MS
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Authorization", "Bearer " + bearer)
+            connection.setRequestProperty("Accept", "application/json")
             val status = connection.responseCode
             val stream: InputStream? =
                 if (status in 200..299) connection.inputStream else connection.errorStream

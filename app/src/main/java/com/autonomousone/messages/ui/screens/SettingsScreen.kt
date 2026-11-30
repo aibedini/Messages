@@ -72,6 +72,8 @@ import androidx.core.content.FileProvider
 import com.autonomousone.messages.BuildConfig
 import com.autonomousone.messages.R
 import com.autonomousone.messages.gateway.GatewayPreferences
+import com.autonomousone.messages.messaging.AiLiveSyncStatus
+import com.autonomousone.messages.messaging.AiLiveWebhookProvisioner
 import com.autonomousone.messages.messaging.AiProbeResult
 import com.autonomousone.messages.messaging.AiSuggestionsClient
 import com.autonomousone.messages.messaging.AiSuggestionsPreferences
@@ -89,6 +91,7 @@ import com.autonomousone.messages.diagnostics.DiagnosticsPreferences
 import com.autonomousone.messages.diagnostics.MainThreadStallWatchdog
 import com.autonomousone.messages.utils.DiagnosticLog
 import java.text.NumberFormat
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1013,6 +1016,31 @@ private fun GodAiSettingsSection() {
     var probe by remember { mutableStateOf<AiProbeResult?>(null) }
     var probing by remember { mutableStateOf(false) }
 
+    // ── v0.49: automatic live-inbound provisioning ──────────────────────────
+    // The owner gets GOD AI suggestions but has never typed the Gateway webhook URL/secret,
+    // so live inbound (and hide-from-web events) never reach GOD AI. After the GOD AI
+    // settings are usable, ONE debounced background GET /api/v1/app/live-config fetches the
+    // URL+secret and stores them through GatewayPreferences (secret Keystore-encrypted).
+    // User consent and gateway enablement are NEVER changed here: when they are off the
+    // banner says so instead. The secret is never rendered.
+    var liveSync by remember { mutableStateOf<AiLiveSyncStatus?>(null) }
+    var liveSyncing by remember { mutableStateOf(false) }
+    var liveSyncTick by remember { mutableIntStateOf(0) }
+
+    // The section opening while already configured is itself a provisioning trigger.
+    LaunchedEffect(Unit) {
+        if (prefs.isConfigured) liveSyncTick++
+    }
+    // ONE coalesced attempt per burst: open + Save + a successful Test can land together;
+    // the 600 ms quiet window cancels the previous coroutine, so there is never a request storm.
+    LaunchedEffect(liveSyncTick) {
+        if (liveSyncTick == 0) return@LaunchedEffect
+        delay(600)
+        liveSyncing = true
+        liveSync = AiLiveWebhookProvisioner.ensureProvisioned(context)
+        liveSyncing = false
+    }
+
     val intro = stringResource(R.string.ai_suggestions_settings_intro)
     val toggleTitle = stringResource(R.string.ai_suggestions_settings_enable)
     val toggleHint = stringResource(R.string.ai_suggestions_settings_enable_hint)
@@ -1219,6 +1247,8 @@ private fun GodAiSettingsSection() {
                 else -> AiSavedLine.SETTINGS
             }
             probe = null
+            // v0.49: a SUCCESSFUL save is one trigger of the debounced live-webhook sync.
+            if (savedLine != AiSavedLine.NONE) liveSyncTick++
         }) {
             Text(saveLabel)
         }
@@ -1246,6 +1276,8 @@ private fun GodAiSettingsSection() {
                     val result = AiSuggestionsClient.probe(context)
                     probing = false
                     probe = result
+                    // v0.49: a working server + token also re-attempts the live-webhook sync.
+                    if (result == AiProbeResult.Ok) liveSyncTick++
                 }
             }
         }) {
@@ -1275,6 +1307,8 @@ private fun GodAiSettingsSection() {
     }
 
     AiProbeStatusBanner(result = probe, probing = probing)
+
+    AiLiveSyncBanner(status = liveSync, syncing = liveSyncing)
 
     Spacer(modifier = Modifier.height(6.dp))
     Text(
@@ -1379,6 +1413,72 @@ private fun AiProbeStatusBanner(result: AiProbeResult?, probing: Boolean) {
         }
     }
 
+    AiStatusCard(tone = tone, icon = icon, label = label)
+}
+
+/**
+ * v0.49 live-sync status line, mapped from one [AiLiveSyncStatus]:
+ *  - SYNCED -> green «همگام‌سازی زنده فعال شد»;
+ *  - GATEWAY_INACTIVE -> amber «برای همگام‌سازی زنده، Gateway را فعال کنید» (consent/enable is
+ *    the user's decision; this screen never turns it on);
+ *  - MANUAL_KEPT -> neutral: a hand-set webhook was left untouched;
+ *  - UNAVAILABLE -> neutral: the server does not offer the route / unreachable, manual setup
+ *    still works;
+ *  - NOT_CONFIGURED -> no line (nothing was attempted).
+ * Only a boolean is ever needed for the running state; no URL or secret is rendered.
+ */
+@Composable
+private fun AiLiveSyncBanner(status: AiLiveSyncStatus?, syncing: Boolean) {
+    if (syncing) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.ai_suggestions_live_sync_running),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+    val current = status ?: return
+    if (current == AiLiveSyncStatus.NOT_CONFIGURED) return
+
+    val tone: AiProbeTone
+    val icon: ImageVector
+    val label: String
+    when (current) {
+        AiLiveSyncStatus.SYNCED -> {
+            tone = AiProbeTone.SUCCESS
+            icon = Icons.Filled.CheckCircle
+            label = stringResource(R.string.ai_suggestions_live_sync_ok)
+        }
+        AiLiveSyncStatus.GATEWAY_INACTIVE -> {
+            tone = AiProbeTone.WARNING
+            icon = Icons.Filled.CloudOff
+            label = stringResource(R.string.ai_suggestions_live_sync_gateway_off)
+        }
+        AiLiveSyncStatus.MANUAL_KEPT -> {
+            tone = AiProbeTone.NEUTRAL
+            icon = Icons.Filled.Info
+            label = stringResource(R.string.ai_suggestions_live_sync_manual)
+        }
+        AiLiveSyncStatus.UNAVAILABLE -> {
+            tone = AiProbeTone.NEUTRAL
+            icon = Icons.Filled.Info
+            label = stringResource(R.string.ai_suggestions_live_sync_unavailable)
+        }
+        AiLiveSyncStatus.NOT_CONFIGURED -> return
+    }
+    AiStatusCard(tone = tone, icon = icon, label = label)
+}
+
+/** Shared one-line status card for the GOD AI settings section (probe result + live sync). */
+@Composable
+private fun AiStatusCard(tone: AiProbeTone, icon: ImageVector, label: String) {
     val accent = when (tone) {
         AiProbeTone.SUCCESS -> AiSuccessColor
         AiProbeTone.ERROR -> AiErrorColor

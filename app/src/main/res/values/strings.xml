@@ -821,6 +821,11 @@
     <string name="ai_suggestions_settings_test_server_not_configured">The server is not set up for this app — contact the server operator</string>
     <string name="ai_suggestions_settings_test_unexpected">Unexpected server response (HTTP %1$d)</string>
     <string name="ai_suggestions_settings_test_note">The test contacts the GOD AI server only; it sends no message and no conversation data.</string>
+    <string name="ai_suggestions_live_sync_running">Syncing live inbound…</string>
+    <string name="ai_suggestions_live_sync_ok">Live sync is active</string>
+    <string name="ai_suggestions_live_sync_gateway_off">To use live sync, enable the Gateway</string>
+    <string name="ai_suggestions_live_sync_manual">Manual webhook settings were kept</string>
+    <string name="ai_suggestions_live_sync_unavailable">Automatic live sync is unavailable — set the webhook manually in the Gateway</string>
     <string name="ai_suggestions_row_label">GOD AI suggestion</string>
     <string name="ai_suggestions_row_refresh">Refresh suggestion</string>
     <string name="ai_suggestions_row_card_badge">Includes bank card</string>

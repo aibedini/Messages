@@ -47,8 +47,8 @@ android {
 
         // v3.11.19: remember the active Home tab/category across navigation — patch release
         // (177 / 3.11.19 follows 176 / 3.11.18).
-        versionCode = 182
-        versionName = "3.11.24"
+        versionCode = 183
+        versionName = "3.11.25"
 
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

@@ -814,6 +814,11 @@
     <string name="ai_suggestions_settings_test_server_not_configured">سرور برای این برنامه تنظیم نشده است؛ با مدیر سرور تماس بگیرید</string>
     <string name="ai_suggestions_settings_test_unexpected">پاسخ غیرمنتظره از سرور (HTTP %1$d)</string>
     <string name="ai_suggestions_settings_test_note">این تست فقط با سرور GOD AI تماس می‌گیرد؛ پیامی ارسال نمی‌کند و هیچ داده‌ای از گفت‌وگو نمی‌فرستد.</string>
+    <string name="ai_suggestions_live_sync_running">در حال همگام‌سازی زنده…</string>
+    <string name="ai_suggestions_live_sync_ok">همگام‌سازی زنده فعال شد</string>
+    <string name="ai_suggestions_live_sync_gateway_off">برای همگام‌سازی زنده، Gateway را فعال کنید</string>
+    <string name="ai_suggestions_live_sync_manual">تنظیمات دستی Webhook حفظ شد</string>
+    <string name="ai_suggestions_live_sync_unavailable">همگام‌سازی خودکار در دسترس نیست؛ Webhook را دستی در Gateway تنظیم کنید</string>
     <string name="ai_suggestions_row_label">پیشنهاد GOD AI</string>
     <string name="ai_suggestions_row_refresh">به‌روزرسانی پیشنهاد</string>
     <string name="ai_suggestions_row_card_badge">همراه با کارت بانکی</string>
