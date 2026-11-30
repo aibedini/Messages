@@ -17,6 +17,12 @@ import org.json.JSONObject
  *    by the existing SMS backup import / GMweb outbound sync;
  *  - HIDE/archive in the app hides the conversation from AI too (same thread
  *    ids as [com.autonomousone.messages.repository.ArchiveRepository]);
+ *  - v0.48 HIDE-FROM-WEB is absolute and is skipped exactly like archived: a
+ *    hidden-from-web address (`MessagingPreferences.isHiddenFromWebAddress`) or
+ *    conversation id (`isHiddenFromWebConversation`) never leaves the phone;
+ *  - after a durable hide/show decision the app additionally sends a signed
+ *    visibility event (conversation_hidden / conversation_shown) with the SAME
+ *    URL/secret/HMAC contract and the body {event, phone, timestamp};
  *  - HTTPS only, gateway consent required; blocked senders never reach this
  *    path (they are dropped earlier in `IncomingMessageDispatcher`);
  *  - at most [MAX_POSTS_PER_MINUTE] POSTs per fixed 60 s window, in-process;
@@ -38,6 +44,7 @@ object WebhookDispatchPolicy {
         URL_BLANK("webhook_skipped_no_url"),
         URL_NOT_HTTPS("webhook_skipped_not_https"),
         ARCHIVED("webhook_skipped_archived"),
+        HIDDEN_FROM_WEB("webhook_skipped_hidden_from_web"),
         MESSAGE_TOO_LONG("webhook_skipped_too_long"),
         RATE_LIMITED("webhook_rate_limited"),
     }
@@ -56,12 +63,22 @@ object WebhookDispatchPolicy {
     /**
      * Per-message gates. [archived] is the app's HIDE/archive state for the
      * message's thread — an archived conversation must not leave the phone.
+     * [hiddenFromWeb] is the v0.48 HIDE-FROM-WEB state of the same thread or of
+     * its address, which is skipped exactly like archived (no body, no phone).
      */
-    fun eventSkip(archived: Boolean, messageLength: Int): Skip? = when {
+    fun eventSkip(archived: Boolean, hiddenFromWeb: Boolean, messageLength: Int): Skip? = when {
         archived -> Skip.ARCHIVED
+        hiddenFromWeb -> Skip.HIDDEN_FROM_WEB
         messageLength > MAX_MESSAGE_CHARS -> Skip.MESSAGE_TOO_LONG
         else -> null
     }
+
+    /**
+     * A visibility event carries only the conversation phone. A blank address
+     * cannot identify one conversation, so it must not be sent (it would let the
+     * receiver hide unrelated rows); the caller logs a code-only reason.
+     */
+    fun visibilityAddressUsable(address: String): Boolean = address.trim().isNotEmpty()
 }
 
 /** Fixed rate-limit window. Kept file-private so the class default reads clearly. */
@@ -104,6 +121,10 @@ class PerMinuteRateLimiter(
  * ever sends `archived=false` — archived threads are skipped before dispatch.
  */
 object WebhookPayload {
+    /** v0.48 visibility event kinds (same signed endpoint as sms_received). */
+    const val CONVERSATION_HIDDEN = "conversation_hidden"
+    const val CONVERSATION_SHOWN = "conversation_shown"
+
     fun build(sms: Sms, archived: Boolean): JSONObject = JSONObject().apply {
         put("event", "sms_received")
         put("sender", sms.sender)
@@ -112,4 +133,22 @@ object WebhookPayload {
         put("threadId", sms.threadId)
         put("archived", archived)
     }
+
+    /** The event kind of one hide/show visibility decision. */
+    fun visibilityEvent(hidden: Boolean): String =
+        if (hidden) CONVERSATION_HIDDEN else CONVERSATION_SHOWN
+
+    /**
+     * Body of one hide-from-web visibility event:
+     * `{event, phone, timestamp}` — no message, no threadId, no archive flag.
+     *
+     * The receiver uses `phone` only to derive its privacy digest and to delete
+     * the phone's web copy; it never logs or returns it.
+     */
+    fun buildVisibility(phone: String, hidden: Boolean, timestamp: Long): JSONObject =
+        JSONObject().apply {
+            put("event", visibilityEvent(hidden))
+            put("phone", phone)
+            put("timestamp", timestamp)
+        }
 }

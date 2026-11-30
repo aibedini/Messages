@@ -2,8 +2,10 @@ package com.autonomousone.messages.gateway
 
 import android.content.Context
 import android.util.Log
+import com.autonomousone.messages.messaging.MessagingPreferences
 import com.autonomousone.messages.model.Sms
 import com.autonomousone.messages.repository.ArchiveRepository
+import com.autonomousone.messages.repository.WebVisibilityRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +29,15 @@ import java.net.URL
  * threads, oversized messages and over-cap bursts are dropped with a code-only
  * log. The payload grows `archived` (always false on the wire) and keeps every
  * existing key unchanged; the HMAC headers are unchanged.
+ *
+ * v0.48 (hide-from-web absolute): HIDE-FROM-WEB is enforced here exactly like
+ * archive — a hidden address OR a hidden opaque conversation is skipped before
+ * any network call. After a successful local hide/show decision the app also
+ * sends one signed visibility event (conversation_hidden / conversation_shown,
+ * body {event, phone, timestamp}) to the SAME configured URL with the SAME
+ * secret/HMAC contract, best effort. No message content, no secret and no URL is
+ * ever logged; hidden history is only removed on the GOD AI side by the
+ * receiver.
  */
 object WebhookEngine {
 
@@ -57,32 +68,87 @@ object WebhookEngine {
             return
         }
 
-        // 2) HIDE/archive in the app hides the conversation from AI too: the
-        //    archive store uses the same provider thread ids this Sms carries.
+        // 2) HIDE in the app hides the conversation from AI too. The archive
+        //    store and the hide-from-web store use the same provider thread ids
+        //    this Sms carries; a hidden address covers every spelling of the
+        //    sender, exactly like the cloud-event gate.
         val archived = ArchiveRepository(context).isArchived(sms.threadId)
+        val hiddenAddress = MessagingPreferences(context).isHiddenFromWebAddress(sms.sender)
         WebhookDispatchPolicy.eventSkip(
             archived = archived,
+            hiddenFromWeb = hiddenAddress,
             messageLength = sms.message.length,
         )?.let { skip ->
             Log.d(TAG, skip.code)
             return
         }
 
-        // 3) Fixed-window burst cap. Drop (do not queue): the receiver is not a
-        //    durable transport, and 60+ inbound SMS in one minute is abnormal.
+        val signingSecret = prefs.webhookSecret
+        scope.launch {
+            // The opaque-conversation hide needs the thread -> cloud id mapping.
+            // The repository takes a prefs fast path when nothing is hidden, so
+            // the common case never touches Room; off the caller thread anyway.
+            if (WebVisibilityRepository.get(context).isHiddenThread(sms.threadId)) {
+                Log.d(TAG, WebhookDispatchPolicy.Skip.HIDDEN_FROM_WEB.code)
+                return@launch
+            }
+            // 3) Fixed-window burst cap. Drop (do not queue): the receiver is not
+            //    a durable transport, and 60+ inbound SMS in one minute is abnormal.
+            if (!rateLimiter.tryAcquire(System.currentTimeMillis())) {
+                Log.d(TAG, WebhookDispatchPolicy.Skip.RATE_LIMITED.code)
+                return@launch
+            }
+            // archived=false: an archived thread never reaches post() — the flag
+            // is carried on the wire for additive forward-compatibility.
+            post(webhookUrl, WebhookPayload.build(sms, archived = false).toString(), signingSecret, "sms")
+        }
+    }
+
+    /**
+     * v0.48 HIDE-FROM-WEB visibility event.
+     *
+     * Called ONLY after the local decision and its control event were durably
+     * written (see [WebVisibilityRepository.setHidden]); this POST is the
+     * best-effort notification that lets GOD AI delete its web copy
+     * (conversation_hidden) or clear the phone's hidden record
+     * (conversation_shown). Same configured URL, secret and HMAC headers as
+     * sms_received; no retry queue, no new foreground service. Code-only logs.
+     */
+    fun sendVisibilityWebhook(context: Context, address: String, hidden: Boolean) {
+        val prefs = GatewayPreferences(context)
+        val webhookUrl = prefs.webhookUrl.trim()
+
+        WebhookDispatchPolicy.configurationSkip(
+            hasConsentAndEnabled =
+                GatewayAccessPolicy.canTransmit(prefs.hasGatewayConsent, prefs.isEnabled),
+            webhookUrl = webhookUrl,
+        )?.let { skip ->
+            Log.d(TAG, skip.code)
+            return
+        }
+        // A blank address cannot identify one conversation: never send it.
+        if (!WebhookDispatchPolicy.visibilityAddressUsable(address)) {
+            Log.d(TAG, "webhook_skipped_visibility_no_address")
+            return
+        }
         if (!rateLimiter.tryAcquire(System.currentTimeMillis())) {
             Log.d(TAG, WebhookDispatchPolicy.Skip.RATE_LIMITED.code)
             return
         }
-
-        scope.launch { post(webhookUrl, sms, prefs.webhookSecret) }
+        val signingSecret = prefs.webhookSecret
+        val kind = if (hidden) "visibility_hidden" else "visibility_shown"
+        scope.launch {
+            val body = WebhookPayload.buildVisibility(
+                phone = address.trim(),
+                hidden = hidden,
+                timestamp = System.currentTimeMillis(),
+            ).toString()
+            post(webhookUrl, body, signingSecret, kind)
+        }
     }
 
-    private fun post(webhookUrl: String, sms: Sms, signingSecret: String) {
+    private fun post(webhookUrl: String, body: String, signingSecret: String, kind: String) {
         try {
-            // archived=false: an archived thread never reaches post() — the flag
-            // is carried on the wire for additive forward-compatibility.
-            val body = WebhookPayload.build(sms, archived = false).toString()
             val conn = (URL(webhookUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -103,11 +169,11 @@ object WebhookEngine {
             }
             conn.outputStream.use { os -> os.write(body.toByteArray(Charsets.UTF_8)) }
             // Code-only: no URL, body, phone number or secret in logcat.
-            Log.d(TAG, "webhook_delivered http=${conn.responseCode}")
+            Log.d(TAG, "webhook_delivered kind=$kind http=${conn.responseCode}")
             conn.disconnect()
         } catch (e: Exception) {
             // Code-only: no URL, body or phone number in logcat.
-            Log.e(TAG, "webhook_dispatch_failed error=${e.javaClass.simpleName}")
+            Log.e(TAG, "webhook_dispatch_failed kind=$kind error=${e.javaClass.simpleName}")
         }
     }
 

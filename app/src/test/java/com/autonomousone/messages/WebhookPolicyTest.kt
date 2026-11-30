@@ -41,14 +41,14 @@ class WebhookPolicyTest {
     fun `archived thread is skipped with a code-only reason`() {
         assertEquals(
             WebhookDispatchPolicy.Skip.ARCHIVED,
-            WebhookDispatchPolicy.eventSkip(archived = true, messageLength = 11),
+            WebhookDispatchPolicy.eventSkip(archived = true, hiddenFromWeb = false, messageLength = 11),
         )
         assertEquals("webhook_skipped_archived", WebhookDispatchPolicy.Skip.ARCHIVED.code)
     }
 
     @Test
     fun `non-archived thread passes the event gate`() {
-        assertNull(WebhookDispatchPolicy.eventSkip(archived = false, messageLength = 11))
+        assertNull(WebhookDispatchPolicy.eventSkip(archived = false, hiddenFromWeb = false, messageLength = 11))
     }
 
     // ── existing consent / HTTPS gates stay ──
@@ -92,10 +92,10 @@ class WebhookPolicyTest {
     fun `max length is a drop boundary and never truncates`() {
         val max = WebhookDispatchPolicy.MAX_MESSAGE_CHARS
         assertEquals(8_000, max)
-        assertNull(WebhookDispatchPolicy.eventSkip(archived = false, messageLength = max))
+        assertNull(WebhookDispatchPolicy.eventSkip(archived = false, hiddenFromWeb = false, messageLength = max))
         assertEquals(
             WebhookDispatchPolicy.Skip.MESSAGE_TOO_LONG,
-            WebhookDispatchPolicy.eventSkip(archived = false, messageLength = max + 1),
+            WebhookDispatchPolicy.eventSkip(archived = false, hiddenFromWeb = false, messageLength = max + 1),
         )
         assertEquals("webhook_skipped_too_long", WebhookDispatchPolicy.Skip.MESSAGE_TOO_LONG.code)
     }
@@ -141,5 +141,110 @@ class WebhookPolicyTest {
         assertEquals(1_700_000_000_000L, json.getLong("timestamp"))
         assertEquals(7L, json.getLong("threadId"))
         assertFalse(json.getBoolean("archived"))
+    }
+
+    // ── v0.48 HIDE-FROM-WEB is absolute ──
+
+    @Test
+    fun `hidden-from-web thread is skipped exactly like archived with a code-only reason`() {
+        assertEquals(
+            WebhookDispatchPolicy.Skip.HIDDEN_FROM_WEB,
+            WebhookDispatchPolicy.eventSkip(
+                archived = false,
+                hiddenFromWeb = true,
+                messageLength = 11,
+            ),
+        )
+        assertEquals(
+            "webhook_skipped_hidden_from_web",
+            WebhookDispatchPolicy.Skip.HIDDEN_FROM_WEB.code,
+        )
+        // A normal, non-hidden message still passes.
+        assertNull(
+            WebhookDispatchPolicy.eventSkip(
+                archived = false,
+                hiddenFromWeb = false,
+                messageLength = 11,
+            ),
+        )
+    }
+
+    @Test
+    fun `archive wins before hide-from-web and both win before length`() {
+        assertEquals(
+            WebhookDispatchPolicy.Skip.ARCHIVED,
+            WebhookDispatchPolicy.eventSkip(
+                archived = true,
+                hiddenFromWeb = true,
+                messageLength = WebhookDispatchPolicy.MAX_MESSAGE_CHARS + 1,
+            ),
+        )
+        assertEquals(
+            WebhookDispatchPolicy.Skip.HIDDEN_FROM_WEB,
+            WebhookDispatchPolicy.eventSkip(
+                archived = false,
+                hiddenFromWeb = true,
+                messageLength = WebhookDispatchPolicy.MAX_MESSAGE_CHARS + 1,
+            ),
+        )
+    }
+
+    @Test
+    fun `visibility payload is exactly event phone timestamp and never message content`() {
+        val hidden = WebhookPayload.buildVisibility(
+            phone = "+989121234567",
+            hidden = true,
+            timestamp = 1_700_000_000_000L,
+        )
+        assertEquals(
+            setOf("event", "phone", "timestamp"),
+            hidden.keys().asSequence().toSet(),
+        )
+        assertEquals(WebhookPayload.CONVERSATION_HIDDEN, hidden.getString("event"))
+        assertEquals("+989121234567", hidden.getString("phone"))
+        assertEquals(1_700_000_000_000L, hidden.getLong("timestamp"))
+        assertFalse(hidden.has("message"))
+        assertFalse(hidden.has("threadId"))
+        assertFalse(hidden.has("archived"))
+
+        val shown = WebhookPayload.buildVisibility(
+            phone = "+989121234567",
+            hidden = false,
+            timestamp = 1_700_000_000_001L,
+        )
+        assertEquals(WebhookPayload.CONVERSATION_SHOWN, shown.getString("event"))
+    }
+
+    @Test
+    fun `visibility event kinds are the stable wire contract`() {
+        assertEquals("conversation_hidden", WebhookPayload.CONVERSATION_HIDDEN)
+        assertEquals("conversation_shown", WebhookPayload.CONVERSATION_SHOWN)
+        assertEquals(
+            WebhookPayload.CONVERSATION_HIDDEN,
+            WebhookPayload.visibilityEvent(hidden = true),
+        )
+        assertEquals(
+            WebhookPayload.CONVERSATION_SHOWN,
+            WebhookPayload.visibilityEvent(hidden = false),
+        )
+    }
+
+    @Test
+    fun `blank visibility address is never sent and existing gates still apply`() {
+        assertFalse(WebhookDispatchPolicy.visibilityAddressUsable("   "))
+        assertTrue(WebhookDispatchPolicy.visibilityAddressUsable("+989121234567"))
+        // The visibility POST reuses the consent/URL/HTTPS gates unchanged.
+        assertEquals(
+            WebhookDispatchPolicy.Skip.CONSENT_OR_GATEWAY_DISABLED,
+            WebhookDispatchPolicy.configurationSkip(false, "https://example.test/hook"),
+        )
+        assertEquals(
+            WebhookDispatchPolicy.Skip.URL_BLANK,
+            WebhookDispatchPolicy.configurationSkip(true, " "),
+        )
+        assertEquals(
+            WebhookDispatchPolicy.Skip.URL_NOT_HTTPS,
+            WebhookDispatchPolicy.configurationSkip(true, "http://example.test/hook"),
+        )
     }
 }
