@@ -8,6 +8,21 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 ---
 
+## v3.11.26 — 2026-11-30
+
+### 📦 Installable upgrade package
+
+- **Fixes “App not installed” on existing installs.** The branch builds were `-debug` versionCode 183
+  (debug-signed); the 3.11.23 GitHub asset was versionCode 181 and release-signed, so Android rejected
+  it for both downgrade and signature mismatch. This build is versionCode **184** and is published in
+  two variants: a **debug-key** APK for existing debug installs and a normal **release-key** APK.
+- Upgrade in place preserves messages, settings and the SMS role; no uninstall is needed when the
+  signer matches.
+- Includes the GOD AI composer-only fix, the 3.11.24 hidden-conversation webhook privacy fix and the
+  3.11.25 auto-provisioning/thread-context work.
+
+---
+
 ## v3.11.23 — 2026-11-29
 
 ### ✍️ GOD AI suggestions only fill the composer
