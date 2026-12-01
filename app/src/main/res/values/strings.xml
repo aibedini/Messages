@@ -826,6 +826,21 @@
     <string name="ai_suggestions_live_sync_gateway_off">To use live sync, enable the Gateway</string>
     <string name="ai_suggestions_live_sync_manual">Manual webhook settings were kept</string>
     <string name="ai_suggestions_live_sync_unavailable">Automatic live sync is unavailable — set the webhook manually in the Gateway</string>
+    <!-- v0.50 complete SMS history sync (foreground, resumable, privacy-filtered). -->
+    <string name="ai_history_sync_title">Full history sync</string>
+    <string name="ai_history_sync_description">Sends all SMS history on this phone (received and sent) to GOD AI once so the console can show the complete conversation. It runs only while this screen is open and resumes if interrupted.</string>
+    <string name="ai_history_sync_button">Sync full history</string>
+    <string name="ai_history_sync_running">Uploading history…</string>
+    <string name="ai_history_sync_progress">Processed %1$d of %2$d messages</string>
+    <string name="ai_history_sync_counts">Stored %1$d · duplicates %2$d · skipped %3$d</string>
+    <string name="ai_history_sync_complete">Full history synced: %1$d stored, %2$d duplicates, %3$d skipped (private or hidden)</string>
+    <string name="ai_history_sync_resume">Sync is resumable: %1$d messages already processed</string>
+    <string name="ai_history_sync_no_consent">Enable web sync consent in Gateway first</string>
+    <string name="ai_history_sync_no_webhook">Live sync is not configured yet — enable it above or set the webhook in Gateway</string>
+    <string name="ai_history_sync_invalid_url">The configured webhook URL is not a Messages webhook (expected …/sms)</string>
+    <string name="ai_history_sync_provider">The phone\'s SMS store could not be read</string>
+    <string name="ai_history_sync_server_rejected">The server rejected the upload (%1$s)</string>
+    <string name="ai_history_sync_note">Bank/OTP messages and conversations hidden from web are never uploaded. Upload runs only while this screen is open.</string>
     <string name="ai_suggestions_row_label">GOD AI suggestion</string>
     <string name="ai_suggestions_row_refresh">Refresh suggestion</string>
     <string name="ai_suggestions_row_card_badge">Includes bank card</string>

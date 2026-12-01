@@ -75,6 +75,13 @@ import com.autonomousone.messages.gateway.GatewayPreferences
 import com.autonomousone.messages.messaging.AiLiveSyncStatus
 import com.autonomousone.messages.messaging.AiLiveWebhookProvisioner
 import com.autonomousone.messages.messaging.AiProbeResult
+import com.autonomousone.messages.messaging.HistorySyncOutcome
+import com.autonomousone.messages.messaging.HistorySyncPreferences
+import com.autonomousone.messages.messaging.HistorySyncProgress
+import com.autonomousone.messages.messaging.HistorySyncProtocol
+import com.autonomousone.messages.messaging.HistorySyncResult
+import com.autonomousone.messages.messaging.HistorySyncState
+import com.autonomousone.messages.messaging.HistoryUploader
 import com.autonomousone.messages.messaging.AiSuggestionsClient
 import com.autonomousone.messages.messaging.AiSuggestionsPreferences
 import com.autonomousone.messages.messaging.AiSuggestionsProtocol
@@ -91,8 +98,10 @@ import com.autonomousone.messages.diagnostics.DiagnosticsPreferences
 import com.autonomousone.messages.diagnostics.MainThreadStallWatchdog
 import com.autonomousone.messages.utils.DiagnosticLog
 import java.text.NumberFormat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1041,6 +1050,60 @@ private fun GodAiSettingsSection() {
         liveSyncing = false
     }
 
+    // ── v0.50: complete history sync ─────────────────────────────────────────
+    // One foreground-only, resumable pass over the local SMS store. Leaving this
+    // screen cancels the coroutine; the durable cursor resumes on the next run.
+    // Local-only (OTP/bank) and hidden-from-web messages are filtered BEFORE any
+    // upload (see HistoryUploader); nothing here renders a body or a phone.
+    val historyPrefs = remember { HistorySyncPreferences(context) }
+    val gatewayPrefs = remember { GatewayPreferences(context) }
+    var historyState by remember { mutableStateOf(historyPrefs.state()) }
+    var historyReadiness by remember {
+        mutableStateOf<HistorySyncProtocol.Readiness?>(null)
+    }
+    var historyProgress by remember { mutableStateOf<HistorySyncProgress?>(null) }
+    var historyRunning by remember { mutableStateOf(false) }
+    var historyResult by remember { mutableStateOf<HistorySyncResult?>(null) }
+
+    val startHistorySync: () -> Unit = {
+        if (!historyRunning) {
+            historyRunning = true
+            historyResult = null
+            scope.launch {
+                val result = HistoryUploader.run(context) { progress ->
+                    withContext(Dispatchers.Main) { historyProgress = progress }
+                }
+                historyState = historyPrefs.state()
+                historyProgress = result.progress
+                historyRunning = false
+                historyResult = result
+            }
+        }
+    }
+
+    // Readiness and the one-time post-provisioning attempt. The webhook secret is
+    // Keystore-encrypted, so both are evaluated off the main thread; the attempt
+    // flag is consumed BEFORE the run so a failure can never loop automatically.
+    LaunchedEffect(liveSync, liveSyncing) {
+        if (liveSyncing) return@LaunchedEffect
+        val readiness = withContext(Dispatchers.IO) {
+            HistorySyncProtocol.uploadReadiness(
+                hasConsent = gatewayPrefs.hasGatewayConsent,
+                webhookUrl = gatewayPrefs.webhookUrl,
+                webhookSecret = gatewayPrefs.webhookSecret,
+            )
+        }
+        historyReadiness = readiness
+        val status = liveSync ?: return@LaunchedEffect
+        if (readiness != HistorySyncProtocol.Readiness.READY) return@LaunchedEffect
+        if (historyState.autoAttempted) return@LaunchedEffect
+        if (status != AiLiveSyncStatus.SYNCED && status != AiLiveSyncStatus.MANUAL_KEPT) {
+            return@LaunchedEffect
+        }
+        historyState = historyPrefs.markAutoAttempted()
+        startHistorySync()
+    }
+
     val intro = stringResource(R.string.ai_suggestions_settings_intro)
     val toggleTitle = stringResource(R.string.ai_suggestions_settings_enable)
     val toggleHint = stringResource(R.string.ai_suggestions_settings_enable_hint)
@@ -1310,6 +1373,15 @@ private fun GodAiSettingsSection() {
 
     AiLiveSyncBanner(status = liveSync, syncing = liveSyncing)
 
+    AiHistorySyncCard(
+        readiness = historyReadiness,
+        running = historyRunning,
+        progress = historyProgress,
+        result = historyResult,
+        saved = historyState,
+        onStart = startHistorySync,
+    )
+
     Spacer(modifier = Modifier.height(6.dp))
     Text(
         text = testNote,
@@ -1474,6 +1546,166 @@ private fun AiLiveSyncBanner(status: AiLiveSyncStatus?, syncing: Boolean) {
         AiLiveSyncStatus.NOT_CONFIGURED -> return
     }
     AiStatusCard(tone = tone, icon = icon, label = label)
+}
+
+/**
+ * v0.50 complete-history sync card. ONE honest state at a time:
+ *  - not ready -> actionable setup line (consent / webhook), and an upload can
+ *    never start (the uploader re-checks fail-closed);
+ *  - running -> indeterminate or percent progress plus counts;
+ *  - finished -> counts (stored / duplicates / skipped) or a resumable message;
+ *  - idle with durable progress -> the last saved state.
+ *
+ * Only counts are rendered: no message body, phone number or secret ever reaches
+ * this UI, and nothing uploads in the background.
+ */
+@Composable
+private fun AiHistorySyncCard(
+    readiness: HistorySyncProtocol.Readiness?,
+    running: Boolean,
+    progress: HistorySyncProgress?,
+    result: HistorySyncResult?,
+    saved: HistorySyncState,
+    onStart: () -> Unit,
+) {
+    Spacer(modifier = Modifier.height(14.dp))
+    Text(
+        text = stringResource(R.string.ai_history_sync_title),
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface
+    )
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        text = stringResource(R.string.ai_history_sync_description),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+
+    if (readiness != null && readiness != HistorySyncProtocol.Readiness.READY) {
+        val label = when (readiness) {
+            HistorySyncProtocol.Readiness.NO_CONSENT -> stringResource(R.string.ai_history_sync_no_consent)
+            HistorySyncProtocol.Readiness.NO_WEBHOOK -> stringResource(R.string.ai_history_sync_no_webhook)
+            HistorySyncProtocol.Readiness.INVALID_URL -> stringResource(R.string.ai_history_sync_invalid_url)
+            HistorySyncProtocol.Readiness.READY -> ""
+        }
+        AiStatusCard(tone = AiProbeTone.WARNING, icon = Icons.Filled.CloudOff, label = label)
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    OutlinedButton(onClick = onStart, enabled = !running) {
+        Text(stringResource(R.string.ai_history_sync_button))
+    }
+
+    if (running) {
+        val current = progress ?: HistorySyncProgress(
+            processed = saved.processed,
+            stored = saved.stored,
+            duplicates = saved.duplicates,
+            skipped = saved.skipped,
+            invalid = saved.invalid,
+            batches = saved.batches,
+        )
+        val percent = current.percent
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.ai_history_sync_running),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (percent == null) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+        } else {
+            LinearProgressIndicator(
+                progress = { percent / 100f },
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+            )
+        }
+        if (current.total > 0L) {
+            Text(
+                text = stringResource(R.string.ai_history_sync_progress, current.processed, current.total),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+        Text(
+            text = stringResource(
+                R.string.ai_history_sync_counts,
+                current.stored,
+                current.duplicates,
+                current.skipped
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp)
+        )
+        return
+    }
+
+    val finished = result
+    if (finished != null) {
+        when (finished.outcome) {
+            HistorySyncOutcome.COMPLETED -> AiStatusCard(
+                tone = AiProbeTone.SUCCESS,
+                icon = Icons.Filled.CheckCircle,
+                label = stringResource(
+                    R.string.ai_history_sync_complete,
+                    finished.progress.stored,
+                    finished.progress.duplicates,
+                    finished.progress.skipped
+                )
+            )
+            HistorySyncOutcome.RESUME_LATER -> AiStatusCard(
+                tone = AiProbeTone.WARNING,
+                icon = Icons.Filled.CloudOff,
+                label = stringResource(R.string.ai_history_sync_resume, finished.progress.processed)
+            )
+            HistorySyncOutcome.PROVIDER_UNAVAILABLE -> AiStatusCard(
+                tone = AiProbeTone.ERROR,
+                icon = Icons.Filled.Info,
+                label = stringResource(R.string.ai_history_sync_provider)
+            )
+            HistorySyncOutcome.SERVER_REJECTED -> AiStatusCard(
+                tone = AiProbeTone.ERROR,
+                icon = Icons.Filled.GppBad,
+                label = stringResource(R.string.ai_history_sync_server_rejected, finished.errorCode)
+            )
+            HistorySyncOutcome.NOT_READY -> AiStatusCard(
+                tone = AiProbeTone.WARNING,
+                icon = Icons.Filled.CloudOff,
+                label = stringResource(R.string.ai_history_sync_no_webhook)
+            )
+        }
+    } else if (saved.complete) {
+        AiStatusCard(
+            tone = AiProbeTone.SUCCESS,
+            icon = Icons.Filled.CheckCircle,
+            label = stringResource(
+                R.string.ai_history_sync_complete,
+                saved.stored,
+                saved.duplicates,
+                saved.skipped
+            )
+        )
+    } else if (saved.processed > 0L) {
+        AiStatusCard(
+            tone = AiProbeTone.NEUTRAL,
+            icon = Icons.Filled.Info,
+            label = stringResource(R.string.ai_history_sync_resume, saved.processed)
+        )
+    }
+
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        text = stringResource(R.string.ai_history_sync_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+    )
 }
 
 /** Shared one-line status card for the GOD AI settings section (probe result + live sync). */

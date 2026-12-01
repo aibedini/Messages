@@ -819,6 +819,21 @@
     <string name="ai_suggestions_live_sync_gateway_off">برای همگام‌سازی زنده، Gateway را فعال کنید</string>
     <string name="ai_suggestions_live_sync_manual">تنظیمات دستی Webhook حفظ شد</string>
     <string name="ai_suggestions_live_sync_unavailable">همگام‌سازی خودکار در دسترس نیست؛ Webhook را دستی در Gateway تنظیم کنید</string>
+    <!-- v0.50 همگام‌سازی کامل تاریخچه پیامک (فقط پیش‌زمینه، قابل ادامه، با فیلتر حریم خصوصی). -->
+    <string name="ai_history_sync_title">همگام‌سازی کامل تاریخچه</string>
+    <string name="ai_history_sync_description">همهٔ تاریخچهٔ پیامک این گوشی (ورودی و خروجی) یک‌بار برای GOD AI فرستاده می‌شود تا کنسول گفت‌وگوی کامل را نشان دهد. فقط وقتی این صفحه باز است اجرا می‌شود و در صورت قطع شدن، ادامه می‌یابد.</string>
+    <string name="ai_history_sync_button">همگام‌سازی کامل تاریخچه</string>
+    <string name="ai_history_sync_running">در حال ارسال تاریخچه…</string>
+    <string name="ai_history_sync_progress">%1$d از %2$d پیام پردازش شد</string>
+    <string name="ai_history_sync_counts">ذخیره %1$d · تکراری %2$d · ردشده %3$d</string>
+    <string name="ai_history_sync_complete">همگام‌سازی کامل شد: %1$d ذخیره، %2$d تکراری، %3$d ردشده (خصوصی یا پنهان)</string>
+    <string name="ai_history_sync_resume">همگام‌سازی قابل ادامه است: %1$d پیام تا اینجا پردازش شده</string>
+    <string name="ai_history_sync_no_consent">ابتدا رضایت ارسال به وب را در Gateway فعال کنید</string>
+    <string name="ai_history_sync_no_webhook">همگام‌سازی زنده هنوز تنظیم نشده — آن را در بالا فعال کنید یا Webhook را در Gateway تنظیم کنید</string>
+    <string name="ai_history_sync_invalid_url">آدرس Webhook تنظیم‌شده یک Webhook پیامک نیست (باید به ‎/sms ختم شود)</string>
+    <string name="ai_history_sync_provider">خواندن مخزن پیامک گوشی ممکن نشد</string>
+    <string name="ai_history_sync_server_rejected">سرور ارسال را نپذیرفت (%1$s)</string>
+    <string name="ai_history_sync_note">پیام‌های بانکی/کد تأیید و گفت‌وگوهای پنهان‌شده هرگز ارسال نمی‌شوند. ارسال فقط تا وقتی این صفحه باز است انجام می‌شود.</string>
     <string name="ai_suggestions_row_label">پیشنهاد GOD AI</string>
     <string name="ai_suggestions_row_refresh">به‌روزرسانی پیشنهاد</string>
     <string name="ai_suggestions_row_card_badge">همراه با کارت بانکی</string>
