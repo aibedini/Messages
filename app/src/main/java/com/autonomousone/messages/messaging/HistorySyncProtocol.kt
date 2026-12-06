@@ -38,7 +38,7 @@ object HistorySyncProtocol {
     const val MAX_BATCH_BYTES = 200 * 1024
 
     /** SMS provider page size of one history read. */
-    const val PAGE_SIZE = 200
+    const val PAGE_SIZE = 500
 
     /** Bounded retry/backoff of one batch POST (foreground coroutine only). */
     const val MAX_RETRIES = 3

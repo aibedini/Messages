@@ -311,7 +311,15 @@ class SmsRepository(
         selectionArgs: Array<String>?,
         sortOrder: String,
         limit: Int = Int.MAX_VALUE,
-        offset: Int = 0
+        offset: Int = 0,
+        /**
+         * Hard client-side row cap. Some Telephony providers ignore the `limit=`
+         * URI parameter and return the entire mailbox; a history page must never
+         * map 400k rows into memory or wait for the whole mailbox before advancing
+         * its durable cursor. The cursor is closed as soon as [maxRows] rows were
+         * read, so each call remains a bounded page even on those providers.
+         */
+        maxRows: Int = Int.MAX_VALUE
     ): ProviderRead<List<Sms>> = try {
         val projection = arrayOf(
             Telephony.Sms._ID,
@@ -335,7 +343,7 @@ class SmsRepository(
         ) ?: return ProviderRead.Failure(ProviderRead.Reason.QUERY_RETURNED_NULL)
         cursor.use {
             val out = mutableListOf<Sms>()
-            while (it.moveToNext()) out += smsFromCursor(it)
+            while (it.moveToNext() && out.size < maxRows) out += smsFromCursor(it)
             ProviderRead.Success(out)
         }
     } catch (e: Exception) {

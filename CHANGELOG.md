@@ -8,6 +8,32 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 ---
 
+## v3.11.28 — 2026-12-06
+
+### 📜 Full history upload no longer stalls at 0 / 404k
+
+- **Bound every provider page locally.** Some Telephony providers ignore the
+  `limit=` URI parameter and return the whole mailbox. The uploader now closes the
+  cursor after `PAGE_SIZE` (500) rows, so `processed` and the durable cursor advance
+  page by page instead of waiting for the entire 404,560-message mailbox.
+- **Leaving and reopening Settings resumes from the last completed page**, not from
+  zero; previously the cursor was only saved after the whole giant first page.
+- Privacy filtering and the signed `/history` contract are unchanged.
+
+---
+
+## v3.11.27 — 2026-12-06
+
+### 🔄 GOD AI live webhook + full SMS history
+
+- Auto-provisions the Gateway live webhook from the GOD AI token
+  (`GET /api/v1/app/live-config`), and adds the one-time/resumable
+  **Full history sync** to `/god-webhook/history`.
+- Filters LOCAL_ONLY (OTP/bank), archived and hidden-from-web messages before upload;
+  progress is counts-only and survives leaving Settings.
+
+---
+
 ## v3.11.26 — 2026-11-30
 
 ### 📦 Installable upgrade package

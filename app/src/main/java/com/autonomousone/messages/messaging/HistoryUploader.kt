@@ -154,6 +154,10 @@ object HistoryUploader {
                 sortOrder = Telephony.Sms._ID + " ASC",
                 limit = HistorySyncProtocol.PAGE_SIZE,
                 offset = 0,
+                // Do NOT trust the provider's `limit=` URI parameter: several
+                // Telephony providers return the whole mailbox regardless. Bound
+                // the page here so the cursor/progress advances every page.
+                maxRows = HistorySyncProtocol.PAGE_SIZE,
             )
             val page = when (pageResult) {
                 is ProviderRead.Success -> pageResult.value
