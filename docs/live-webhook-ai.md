@@ -40,6 +40,12 @@ v0.48 adds one **visibility** event after a local hide/show decision, to the
 same URL: `{"event":"conversation_hidden"|"conversation_shown","phone":"+98912…","timestamp":<epoch ms>}`.
 It carries no message body and no threadId.
 
+v3.11.29 adds **sent** messages, to the same URL: `{"event":"sms_sent","recipient":"+98912…",
+"message":"…","timestamp":<provider DATE ms>,"threadId":123,"archived":false,"status":"sent"|"unverified"}`.
+It is posted once the radio accepted every part (`SmsStatusReceiver`, the common end of every send
+path); a refused send posts nothing. The archive, hide-from-web and blocklist gates apply to the
+recipient, and sent messages have their own cap of 30 posts/minute.
+
 Request metadata also leaves (IP address, `User-Agent: Android-SMS-Gateway/3.11.4`,
 TLS). **Never** sent: blocked senders (§4.3), archived/HIDDEN conversations (§3),
 MMS attachments (the hook carries text rows only), the webhook signing secret,

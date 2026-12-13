@@ -5,6 +5,7 @@ import android.util.Log
 import com.autonomousone.messages.messaging.MessagingPreferences
 import com.autonomousone.messages.model.Sms
 import com.autonomousone.messages.repository.ArchiveRepository
+import com.autonomousone.messages.repository.BlocklistRepository
 import com.autonomousone.messages.repository.WebVisibilityRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +52,9 @@ object WebhookEngine {
      * local retry queue.
      */
     private val rateLimiter = PerMinuteRateLimiter()
+
+    /** Outgoing SMS have their own window, so a gateway burst cannot crowd out received messages. */
+    private val sentRateLimiter = PerMinuteRateLimiter(maxPostsPerWindow = 30)
 
     /** Local webhook dispatch for incoming SMS (best-effort, never critical). */
     fun sendLocalWebhook(context: Context, sms: Sms) {
@@ -101,6 +105,55 @@ object WebhookEngine {
             // archived=false: an archived thread never reaches post() — the flag
             // is carried on the wire for additive forward-compatibility.
             post(webhookUrl, WebhookPayload.build(sms, archived = false).toString(), signingSecret, "sms")
+        }
+    }
+
+    /**
+     * One outgoing SMS the radio accepted, whoever wrote it: typed in the app, picked from a
+     * suggestion, a notification reply, scheduled, or sent from the web/gateway. All of them end in
+     * [com.autonomousone.messages.sms.SmsStatusReceiver], which is the only caller.
+     *
+     * Same gates, URL, secret and best-effort semantics as [sendLocalWebhook]. [timestamp] is the
+     * provider DATE, so a repeated callback is recognised as a replay by the receiver.
+     */
+    fun sendSentWebhook(
+        context: Context,
+        recipient: String,
+        message: String,
+        timestamp: Long,
+        threadId: Long,
+        status: String,
+    ) {
+        val prefs = GatewayPreferences(context)
+        val webhookUrl = prefs.webhookUrl.trim()
+        val skip = WebhookDispatchPolicy.configurationSkip(
+            hasConsentAndEnabled =
+                GatewayAccessPolicy.canTransmit(prefs.hasGatewayConsent, prefs.isEnabled),
+            webhookUrl = webhookUrl,
+        ) ?: WebhookDispatchPolicy.eventSkip(
+            archived = ArchiveRepository(context).isArchived(threadId),
+            hiddenFromWeb = MessagingPreferences(context).isHiddenFromWebAddress(recipient),
+            messageLength = message.length,
+        )
+        if (skip != null) {
+            Log.d(TAG, skip.code)
+            return
+        }
+        // Received messages of a blocked number never leave the phone; neither do replies to it.
+        if (message.isBlank() || BlocklistRepository.isBlocked(context, recipient)) return
+
+        val signingSecret = prefs.webhookSecret
+        scope.launch {
+            if (WebVisibilityRepository.get(context).isHiddenThread(threadId)) {
+                Log.d(TAG, WebhookDispatchPolicy.Skip.HIDDEN_FROM_WEB.code)
+                return@launch
+            }
+            if (!sentRateLimiter.tryAcquire(System.currentTimeMillis())) {
+                Log.d(TAG, WebhookDispatchPolicy.Skip.RATE_LIMITED.code)
+                return@launch
+            }
+            val body = WebhookPayload.buildSent(recipient, message, timestamp, threadId, status).toString()
+            post(webhookUrl, body, signingSecret, "sms_sent")
         }
     }
 

@@ -247,4 +247,30 @@ class WebhookPolicyTest {
             WebhookDispatchPolicy.configurationSkip(true, "http://example.test/hook"),
         )
     }
+
+    // ── outgoing SMS ──
+
+    @Test
+    fun `a sent message is reported only after every part was accepted`() {
+        fun status(ok: Int, ambiguous: Int, failed: Int, parts: Int) =
+            WebhookDispatchPolicy.sentStatus(ok, ambiguous, failed, parts)
+        assertEquals("sent", status(1, 0, 0, 1))
+        assertEquals("sent", status(3, 0, 0, 3))
+        assertEquals("unverified", status(2, 1, 0, 3))
+        assertNull("a part is still outstanding", status(2, 0, 0, 3))
+        assertNull("a refused part means the message did not go out", status(2, 0, 1, 3))
+        assertNull(status(0, 0, 0, 1))
+    }
+
+    @Test
+    fun `sent payload names the recipient and the send verdict`() {
+        val json = WebhookPayload.buildSent("+989121234567", "hello", 1_700_000_000_000L, 7L, "sent")
+        assertEquals(
+            setOf("event", "recipient", "message", "timestamp", "threadId", "archived", "status"),
+            json.keys().asSequence().toSet(),
+        )
+        assertEquals("sms_sent", json.getString("event"))
+        assertEquals("+989121234567", json.getString("recipient"))
+        assertEquals("sent", json.getString("status"))
+    }
 }

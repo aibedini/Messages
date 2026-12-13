@@ -17,6 +17,8 @@ import com.autonomousone.messages.data.SendSegmentEntity
 import com.autonomousone.messages.data.TelephonySyncCoordinator
 import com.autonomousone.messages.event.SmsEventBus
 import com.autonomousone.messages.gateway.GatewayDeliveryReports
+import com.autonomousone.messages.gateway.WebhookDispatchPolicy
+import com.autonomousone.messages.gateway.WebhookEngine
 import com.autonomousone.messages.utils.DiagnosticLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -402,7 +404,28 @@ class SmsStatusReceiver : BroadcastReceiver() {
         // Last, so it overrides the NOT_SENT just written when the refusal was caused by a call.
         if (!delivered) {
             SmsCallRetry.onSentCallback(appContext, ledgerDao, rowId, partCount, subscriptionId)
+            reportSentToWebhook(appContext, rowId, sentConfirmed, sentUnconfirmed, sentFailed, partCount)
         }
+    }
+
+    /**
+     * Live sync of outgoing SMS. Every send of the app ends in this receiver, so this is the one place
+     * that covers the composer, suggestions, notification replies, schedules and the web/gateway.
+     * Never throws: the webhook is best-effort and must not break status processing.
+     */
+    private fun reportSentToWebhook(
+        context: Context,
+        rowId: Long,
+        confirmed: Int,
+        ambiguous: Int,
+        failed: Int,
+        partCount: Int
+    ) {
+        val status = WebhookDispatchPolicy.sentStatus(confirmed, ambiguous, failed, partCount) ?: return
+        runCatching {
+            val row = SmsProviderRow.read(context, rowId) ?: return
+            WebhookEngine.sendSentWebhook(context, row.address, row.body, row.date, row.threadId, status)
+        }.onFailure { Log.w(TAG, "sent webhook failed: ${it.javaClass.simpleName}") }
     }
 
     /**

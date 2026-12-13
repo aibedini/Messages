@@ -8,6 +8,20 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 ---
 
+## v3.11.29 — 2026-12-13
+
+### 📤 Sent messages reach GOD AI live
+
+- **Every outgoing SMS is now reported the moment the radio accepts it** (signed event
+  `sms_sent`): typed in the app, picked from a suggestion, a notification reply, a scheduled
+  message, or sent from the web/gateway. Before this, only received messages were live.
+- A message that was not sent is never reported; an ambiguous modem answer is reported as
+  `unverified`. Archived, hidden-from-web and blocked conversations stay on the phone.
+- Needs GOD AI 0.62.0; an older server rejects the event and nothing else changes.
+- Still best effort: a message sent while the phone has no internet is not retried.
+
+---
+
 ## v3.11.28 — 2026-12-06
 
 ### 📜 Full history upload no longer stalls at 0 / 404k

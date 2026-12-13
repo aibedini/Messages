@@ -79,6 +79,22 @@ object WebhookDispatchPolicy {
      * receiver hide unrelated rows); the caller logs a code-only reason.
      */
     fun visibilityAddressUsable(address: String): Boolean = address.trim().isNotEmpty()
+
+    /**
+     * The send verdict of one outgoing SMS once the radio answered for EVERY part, or null while a
+     * part is outstanding or when any part was refused: a message that did not leave the phone must
+     * never appear on the web as sent. An ambiguous radio answer is reported as [STATUS_UNVERIFIED],
+     * because affected modems return it for messages that were really sent.
+     */
+    fun sentStatus(confirmedParts: Int, ambiguousParts: Int, failedParts: Int, partCount: Int): String? = when {
+        failedParts > 0 -> null
+        confirmedParts + ambiguousParts < partCount.coerceAtLeast(1) -> null
+        ambiguousParts > 0 -> STATUS_UNVERIFIED
+        else -> STATUS_SENT
+    }
+
+    const val STATUS_SENT = "sent"
+    const val STATUS_UNVERIFIED = "unverified"
 }
 
 /** Fixed rate-limit window. Kept file-private so the class default reads clearly. */
@@ -125,6 +141,9 @@ object WebhookPayload {
     const val CONVERSATION_HIDDEN = "conversation_hidden"
     const val CONVERSATION_SHOWN = "conversation_shown"
 
+    /** v3.11.29: one outgoing SMS the radio accepted (same signed endpoint). */
+    const val SMS_SENT = "sms_sent"
+
     fun build(sms: Sms, archived: Boolean): JSONObject = JSONObject().apply {
         put("event", "sms_received")
         put("sender", sms.sender)
@@ -133,6 +152,18 @@ object WebhookPayload {
         put("threadId", sms.threadId)
         put("archived", archived)
     }
+
+    /** Body of one outgoing SMS: `recipient` replaces `sender`, `status` is [WebhookDispatchPolicy.sentStatus]. */
+    fun buildSent(recipient: String, message: String, timestamp: Long, threadId: Long, status: String): JSONObject =
+        JSONObject().apply {
+            put("event", SMS_SENT)
+            put("recipient", recipient)
+            put("message", message)
+            put("timestamp", timestamp)
+            put("threadId", threadId)
+            put("archived", false)
+            put("status", status)
+        }
 
     /** The event kind of one hide/show visibility decision. */
     fun visibilityEvent(hidden: Boolean): String =

@@ -412,12 +412,15 @@ object SmsCallRetry {
 }
 
 /** The outgoing row as the provider holds it now; null when the user deleted it meanwhile. */
-internal data class SmsProviderRow(val address: String, val body: String, val threadId: Long) {
+internal data class SmsProviderRow(val address: String, val body: String, val threadId: Long, val date: Long) {
     companion object {
         fun read(context: Context, rowId: Long): SmsProviderRow? = runCatching {
             context.contentResolver.query(
                 Telephony.Sms.CONTENT_URI,
-                arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.THREAD_ID, Telephony.Sms.TYPE),
+                arrayOf(
+                    Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.THREAD_ID,
+                    Telephony.Sms.TYPE, Telephony.Sms.DATE
+                ),
                 "${Telephony.Sms._ID} = ?",
                 arrayOf(rowId.toString()),
                 null
@@ -429,7 +432,7 @@ internal data class SmsProviderRow(val address: String, val body: String, val th
                 ) return@use null
                 val address = c.getString(0)?.takeIf { it.isNotBlank() } ?: return@use null
                 val body = c.getString(1) ?: return@use null
-                SmsProviderRow(address, body, c.getLong(2))
+                SmsProviderRow(address, body, c.getLong(2), c.getLong(4))
             }
         }.getOrNull()
     }
