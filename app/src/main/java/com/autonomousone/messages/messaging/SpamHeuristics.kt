@@ -28,6 +28,12 @@ import kotlin.math.min
  *  - adds a +0.25 bulk-ad opt-out bonus ONLY when a link AND promotional copy are present (a plain
  *    unsubscribe footer without a link stays below the threshold, as an existing test pins).
  *
+ * MSG-GA-002 follow-up (v3.11.31): two short phishing words also occur inside ordinary Persian
+ * words (`وام` in `میخوام`/`نوامبر`/`وامها`, `سهام` in `سهامی`). They are matched as WHOLE WORDS
+ * only (a ZWNJ is a boundary, so `وام‌ها` still matches); every other phishing marker stays a
+ * substring. Insurance/receipt wording (`فاکتور`, `مبلغ خرید`, `وصول`, `بیمه نامه`) is a
+ * service-update signal so those notices are not mistaken for advertising.
+ *
  * A [SpamPolicy] supplies the user's level, custom rules and learned sender keys. Manual rules are
  * deterministic and run even when the level is OFF; learned keys only boost an already-suspicious
  * message. Everything here is pure and local: no network, no body logged, no model download.
@@ -44,9 +50,11 @@ object SpamHeuristics {
      * classifications are derived data from the version that was installed at ingest time, and
      * [com.autonomousone.messages.classification.SpamHeuristicRescan] reclassifies them once per
      * version at app start. Version 2 = MSG-GA-002 (bare domains, campaign short links, expanded
-     * Persian promo/CTA, bulk-ad opt-out bonus).
+     * Persian promo/CTA, bulk-ad opt-out bonus). Version 3 = the v3.11.31 false-positive fix
+     * (word-boundary `وام`/`سهام`, service-update markers for invoices/insurance) so installs that
+     * already classified messages under version 2 re-judge them once.
      */
-    const val ALGORITHM_VERSION = 2
+    const val ALGORITHM_VERSION = 3
 
     const val KIND_UNKNOWN = "UNKNOWN"
     const val KIND_PROMOTION = "PROMOTION"
@@ -119,7 +127,10 @@ object SpamHeuristics {
         // vocabulary markers. It alone also counts as promotional copy, so "50% off" is not neutral.
         val percentDiscount = if (PERCENT_DISCOUNT_PATTERN.containsMatchIn(body)) 1 else 0
         val promoHits = PROMO_MARKERS.count { body.contains(it) } + percentDiscount
-        val phishingHits = PHISHING_MARKERS.count { body.contains(it) }
+        // Ambiguous short markers (وام, سهام) must match as whole words: "میخوام" is not a loan and
+        // "شرکت سهامی" is not a stock offer. Every other phishing phrase stays a substring match.
+        val phishingHits = PHISHING_MARKERS.count { body.contains(it) } +
+            PHISHING_WORD_MARKERS.count { containsWord(body, it) }
         val hasLink = SpamRules.containsLink(body)
         val hasShortLink = SpamRules.containsShortLink(body)
         val hasCallToAction = CTA_MARKERS.any { body.contains(it) }
@@ -262,15 +273,26 @@ object SpamHeuristics {
     /**
      * Phishing / scam vocabulary. These words are common in fraud and rare in legitimate personal
      * messages; the score still needs a call to action, link or service sender to cross the line.
+     *
+     * The two ambiguous short words (`وام`, `سهام`) are deliberately NOT in this substring list;
+     * they live in [PHISHING_WORD_MARKERS] and match only as whole words.
      */
     private val PHISHING_MARKERS = listOf(
         "رمز دوم", "رمز پویا", "رمز یکبار مصرف", "cvv2", "cv2", "کارت به کارت",
-        "اطلاعات کارت", "شماره کارت", "برنده", "جایزه", "قرعه کشی", "وام",
-        "یارانه", "سهام", "بورس", "سیگنال", "ارز دیجیتال", "سود تضمینی",
+        "اطلاعات کارت", "شماره کارت", "برنده", "جایزه", "قرعه کشی",
+        "یارانه", "بورس", "سیگنال", "ارز دیجیتال", "سود تضمینی",
         "سرمایه گذاری", "حساب شما مسدود", "مسدود شده", "واریز معوقه",
         "winner", "prize", "lottery", "loan", "crypto", "guaranteed profit",
         "card number", "cvv", "account suspended",
     )
+
+    /**
+     * Short phishing words that also occur inside ordinary Persian words: `وام` in
+     * `میخوام`/`نوامبر`/`وامها`, `سهام` in `سهامی`. Matched only as whole words by [containsWord]:
+     * neither adjacent character may be a letter or digit. ZWNJ is not a letter/digit, so `وام‌ها`
+     * and `سهام‌دار` still match, while `وامها`, `سهامی`, `نوامبر` and `میخوام` do not.
+     */
+    private val PHISHING_WORD_MARKERS = listOf("وام", "سهام")
 
     private val CTA_MARKERS = listOf(
         "کلیک", "ثبت نام", "ثبتنام", "خرید", "سفارش", "دانلود", "نصب", "عضویت",
@@ -318,8 +340,31 @@ object SpamHeuristics {
     private val SERVICE_UPDATE_MARKERS = listOf(
         "سفارش شما", "خرید شما", "ارسال شد", "تحویل", "رهگیری", "پیگیری",
         "پرداخت موفق", "تراکنش", "واریز", "برداشت", "قبض", "صورتحساب",
-        "مانده", "موجودی", "order shipped", "out for delivery", "tracking",
+        "مانده", "موجودی", "فاکتور", "مبلغ خرید", "وصول", "بیمه نامه",
+        "order shipped", "out for delivery", "tracking",
         "payment successful", "transaction",
     )
+
+    /**
+     * True when [word] occurs in [text] as a standalone word: the characters immediately before
+     * and after the occurrence are not letters or digits (start/end of text are boundaries).
+     *
+     * Mirrors the shared Go `containsWord`: ZWNJ and punctuation are boundaries, so `وام‌ها` and
+     * `(وام)` match, while `وامها` and `سهامی` do not.
+     */
+    private fun containsWord(text: String, word: String): Boolean {
+        if (word.isEmpty()) return false
+        var from = 0
+        while (from <= text.length - word.length) {
+            val index = text.indexOf(word, from)
+            if (index < 0) return false
+            val beforeOK = index == 0 || !text[index - 1].isLetterOrDigit()
+            val end = index + word.length
+            val afterOK = end == text.length || !text[end].isLetterOrDigit()
+            if (beforeOK && afterOK) return true
+            from = index + 1
+        }
+        return false
+    }
 
 }

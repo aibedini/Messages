@@ -345,6 +345,48 @@ class MessageClassifierTest {
         assertEquals(MessageCategory.PERSONAL, result.category)
     }
 
+    // ── v3.11.31: live false-positive fixes ────────────────────────────────
+
+    @Test
+    fun `the live customer and insurance false positives never classify SPAM`() {
+        val negatives = listOf(
+            "+989186517863" to "سلام ببخشید یه اشتراک میخوام",
+            "+989840403907" to "بیمه گزار محترم با توجه به طراحی پوشش جدید حذف استهلاک در بیمه های بدنه لطفا جهت آگاهی از شرایط خریداری و بهره مندی از مزایای پوشش به واحد صدور بیمه نامه خود مراجعه فرمائید شرکت سهامی بیمه ایران",
+            "+989830002171" to "جناب آقای نوید عابدینی عزیز به استحضار می رساند حق بیمه بیمه نامه شماره 2151 رشته جامع عمر جنابعالی به مبلغ 11 229 200 ریال در تاریخ 1402 09 29 وصول گردید برای کسب اطلاعات بیشتر از وضعیت بیمه نامه خود به لینک https://life.example/status مراجعه فرمایید",
+            "+989830006838" to "اسکچرز مرزداران مشاهده فاکتور club.dadehfa.ir/panel/dashboard مبلغ خرید 69 700 000 ریال",
+            "+989830002187" to "ارائه کد مجوز زیر به معنای موافقت شما با به اشتراک‌گذاری گزارش اعتباری خود بازپرداخت وامها با درخواستدهنده است کد مجوز 96075",
+        )
+        for ((sender, body) in negatives) {
+            val result = classifier().classify(sender, body, inbox)
+            assertTrue(
+                "must not be SPAM: $body (was ${result.category})",
+                result.category != MessageCategory.SPAM
+            )
+        }
+    }
+
+    @Test
+    fun `a store invoice with فاکتور and مبلغ خرید is a TRANSACTION not SPAM`() {
+        val result = classifier().classify(
+            "+989830006838",
+            "اسکچرز مرزداران مشاهده فاکتور club.dadehfa.ir/panel/dashboard مبلغ خرید 69 700 000 ریال",
+            inbox
+        )
+        assertEquals(MessageCategory.TRANSACTION, result.category)
+    }
+
+    @Test
+    fun `the loan and investment advertisements still classify SPAM`() {
+        val positives = listOf(
+            "+989890004983" to "وام 5 ساله خرید خودرو تا 1 میلیارد تومان تسهیلات خرید خودرو با بازپرداخت 60 ماهه https://ghesta.ir/car",
+            "+989820009318" to "بیش از 132 بازدهی در 6 ماه گذشته با صندوق سهام ارزشمند سرمایه‌گذاری در بازار ipgd.ir/tpl",
+        )
+        for ((sender, body) in positives) {
+            val result = classifier().classify(sender, body, inbox)
+            assertEquals("expected SPAM for: $body", MessageCategory.SPAM, result.category)
+        }
+    }
+
     // ── Number look-alikes: not an OTP, not a transaction ──────────────────
 
     @Test

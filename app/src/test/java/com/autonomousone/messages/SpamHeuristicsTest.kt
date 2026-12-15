@@ -372,6 +372,135 @@ class SpamHeuristicsTest {
         assertEquals(0f, result.score, 0f)
     }
 
+    // ── v3.11.31: live false-positive fixes ────────────────────────────────
+    //
+    // The first live backfill after v3.11.30 exposed two substring false positives: "وام" inside
+    // "میخوام" and "سهام" inside "شرکت سهامی". Exact bodies are copied from the GOD AI live DB
+    // and mirrored by the Go classifier tests, so both sides share one set of regression cases.
+
+    @Test
+    fun `وام and سهام match only as whole words`() {
+        val shouldHit = listOf(
+            "وام ۵ ساله",
+            "وام‌ها",
+            "سهام ارزشمند",
+            "سهام‌دار",
+            "وام، فوری",
+            "(سهام)",
+        )
+        val shouldNotHit = listOf(
+            "وامها را پرداخت کردم",
+            "شرکت سهامی بیمه ایران",
+            "نوامبر تمام شد",
+            "سلام ببخشید یه اشتراک میخوام",
+        )
+        for (body in shouldHit) {
+            assertTrue(
+                "expected PHISHING for standalone word: $body",
+                SpamHeuristics.Reason.PHISHING_LANGUAGE in spam("+989121234567", body).reasons
+            )
+        }
+        for (body in shouldNotHit) {
+            assertFalse(
+                "ambiguous substring must not fire PHISHING: $body",
+                SpamHeuristics.Reason.PHISHING_LANGUAGE in spam("+989121234567", body).reasons
+            )
+        }
+    }
+
+    @Test
+    fun `a customer asking for a subscription with میخوام is not spam`() {
+        // Live FP: "وام" inside "میخوام" scored PHISHING; promo "اشتراک" + mobile + 0.55 = 0.90.
+        val result = spam("+989186517863", "سلام ببخشید یه اشتراک میخوام")
+
+        assertFalse("customer message must not be spam, got ${result.score}", result.isSpam)
+        assertEquals("0.25 promo (اشتراک) + 0.10 mobile", 0.35f, result.score, 0.005f)
+        assertTrue(SpamHeuristics.Reason.PROMOTIONAL_LANGUAGE in result.reasons)
+        assertFalse("میخوام is not the word وام", SpamHeuristics.Reason.PHISHING_LANGUAGE in result.reasons)
+    }
+
+    @Test
+    fun `an insurance policy notice with شرکت سهامی is not spam`() {
+        // Live FP: "سهام" inside "سهامی" scored PHISHING; "خریداری" contains promo/CTA "خرید".
+        val body = "بیمه گزار محترم با توجه به طراحی پوشش جدید حذف استهلاک در بیمه های بدنه لطفا جهت آگاهی از شرایط خریداری و بهره مندی از مزایای پوشش به واحد صدور بیمه نامه خود مراجعه فرمائید شرکت سهامی بیمه ایران"
+        val result = spam("+989840403907", body)
+
+        assertFalse("insurance notice must not be spam, got ${result.score}", result.isSpam)
+        assertEquals("0.25 promo + 0.15 CTA + 0.10 mobile - 0.35 بیمه نامه", 0.15f, result.score, 0.005f)
+        assertTrue(SpamHeuristics.Reason.PROMOTIONAL_LANGUAGE in result.reasons)
+        assertTrue(SpamHeuristics.Reason.CALL_TO_ACTION in result.reasons)
+        assertFalse("سهامی is not the word سهام", SpamHeuristics.Reason.PHISHING_LANGUAGE in result.reasons)
+    }
+
+    @Test
+    fun `an insurance premium receipt with وصول and a link is not spam`() {
+        // Live FP: سهامی removed; "بیمه نامه" + "وصول" make it a service update, so the link is
+        // discounted and the neutral message resets to 0.
+        val body = "جناب آقای نوید عابدینی عزیز به استحضار می رساند حق بیمه بیمه نامه شماره 2151 رشته جامع عمر جنابعالی به مبلغ 11 229 200 ریال در تاریخ 1402 09 29 وصول گردید برای کسب اطلاعات بیشتر از وضعیت بیمه نامه خود به لینک https://life.example/status مراجعه فرمایید"
+        val result = spam("+989830002171", body)
+
+        assertFalse("premium receipt must not be spam, got ${result.score}", result.isSpam)
+        assertEquals("service update discount takes it to 0", 0f, result.score, 0f)
+        assertFalse(SpamHeuristics.Reason.PHISHING_LANGUAGE in result.reasons)
+        assertTrue("linked https://life.example/status is a link", SpamHeuristics.Reason.LINK in result.reasons)
+        assertTrue("CTA لینک is present", SpamHeuristics.Reason.CALL_TO_ACTION in result.reasons)
+    }
+
+    @Test
+    fun `a store invoice with فاکتور and مبلغ خرید is not spam`() {
+        // Live FP: invoice with bare domain; "فاکتور" + "مبلغ خرید" must be a service update.
+        val body = "اسکچرز مرزداران مشاهده فاکتور club.dadehfa.ir/panel/dashboard مبلغ خرید 69 700 000 ریال"
+        val result = spam("+989830006838", body)
+
+        assertFalse("store invoice must not be spam, got ${result.score}", result.isSpam)
+        assertEquals("0.25 promo + 0.20 link + 0.15 CTA + 0.10 mobile - 0.35 service update", 0.35f, result.score, 0.005f)
+        assertTrue(SpamHeuristics.Reason.LINK in result.reasons)
+        assertFalse("multi-segment /panel/dashboard is not a campaign short link", SpamHeuristics.Reason.SHORT_LINK in result.reasons)
+        assertFalse(SpamHeuristics.Reason.PHISHING_LANGUAGE in result.reasons)
+    }
+
+    @Test
+    fun `a credit-report consent mentioning وامها and اشتراک‌گذاری is not spam`() {
+        // Live FP: "وام" inside "وامها" scored PHISHING; "اشتراک" inside "اشتراک‌گذاری" is promo.
+        val body = "ارائه کد مجوز زیر به معنای موافقت شما با به اشتراک‌گذاری گزارش اعتباری خود بازپرداخت وامها با درخواستدهنده است کد مجوز 96075"
+        val result = spam("+989830002187", body)
+
+        assertFalse("credit consent must not be spam, got ${result.score}", result.isSpam)
+        assertEquals("0.25 promo (اشتراک) + 0.10 mobile", 0.35f, result.score, 0.005f)
+        assertTrue(SpamHeuristics.Reason.PROMOTIONAL_LANGUAGE in result.reasons)
+        assertFalse("وامها is not the word وام", SpamHeuristics.Reason.PHISHING_LANGUAGE in result.reasons)
+    }
+
+    @Test
+    fun `a loan advertisement with the word وام is still spam`() {
+        val body = "وام 5 ساله خرید خودرو تا 1 میلیارد تومان تسهیلات خرید خودرو با بازپرداخت 60 ماهه https://ghesta.ir/car"
+        val result = spam("+989890004983", body)
+
+        assertTrue("loan ad must stay spam, got ${result.score}", result.isSpam)
+        assertEquals(
+            "0.25 promo + 0.55 PHISHING (وام) + 0.20 link + 0.15 short /car + 0.15 CTA + 0.10 mobile",
+            1.0f, result.score, 0.005f
+        )
+        assertTrue(SpamHeuristics.Reason.PHISHING_LANGUAGE in result.reasons)
+        assertTrue(SpamHeuristics.Reason.LINK in result.reasons)
+        assertTrue(SpamHeuristics.Reason.SHORT_LINK in result.reasons)
+        assertTrue(SpamHeuristics.Reason.CALL_TO_ACTION in result.reasons)
+    }
+
+    @Test
+    fun `an investment advertisement with سهام and سرمایه‌گذاری is still spam`() {
+        // "سهام" as a standalone word must still fire, even though "سهامی" no longer does.
+        val body = "بیش از 132 بازدهی در 6 ماه گذشته با صندوق سهام ارزشمند سرمایه‌گذاری در بازار ipgd.ir/tpl"
+        val result = spam("+989820009318", body)
+
+        assertTrue("investment ad must stay spam, got ${result.score}", result.isSpam)
+        assertEquals("0.55 PHISHING (سهام) + 0.20 link + 0.15 short /tpl + 0.10 mobile",
+            1.0f, result.score, 0.005f)
+        assertTrue(SpamHeuristics.Reason.PHISHING_LANGUAGE in result.reasons)
+        assertTrue("bare ipgd.ir/tpl is a link", SpamHeuristics.Reason.LINK in result.reasons)
+        assertTrue("/tpl is a campaign short link", SpamHeuristics.Reason.SHORT_LINK in result.reasons)
+    }
+
     private fun assertEqualsZero(value: Float) {
         org.junit.Assert.assertEquals(0f, value, 0f)
     }

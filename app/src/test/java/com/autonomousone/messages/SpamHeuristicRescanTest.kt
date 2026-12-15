@@ -88,6 +88,19 @@ class SpamHeuristicRescanTest {
     }
 
     @Test
+    fun `a v3_11_30 install (algorithm version 2) is rescanned by the false-positive fix`() {
+        // v3.11.30 shipped version 2 and could have auto-classified insurance/credit notices as
+        // SPAM with the old substring markers. Upgrading to v3.11.31 must re-judge them once.
+        stored = 2
+
+        assertEquals(SpamHeuristicRescan.Outcome.RESCANNED, runOnce())
+        assertEquals(1, clearCalls)
+        assertEquals(1, reindexCalls)
+        assertEquals("the new algorithm version is recorded", 3, written)
+        assertEquals(3, stored)
+    }
+
+    @Test
     fun `the current heuristic version is a no-op`() {
         stored = SpamHeuristics.ALGORITHM_VERSION
 
@@ -113,8 +126,8 @@ class SpamHeuristicRescanTest {
     @Test
     fun `the algorithm version was bumped for the shared heuristic change`() {
         assertTrue(
-            "MSG-GA-002 changed classification outcomes; ALGORITHM_VERSION must be >= 2",
-            SpamHeuristics.ALGORITHM_VERSION >= 2
+            "the v3.11.31 false-positive fix changed classification outcomes; ALGORITHM_VERSION must be >= 3",
+            SpamHeuristics.ALGORITHM_VERSION >= 3
         )
     }
 

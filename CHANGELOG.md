@@ -8,6 +8,28 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 ---
 
+## v3.11.31 — 2026-12-15
+
+### 🎯 Fewer false positives in the spam shield (MSG-GA-002)
+
+- **`وام` (loan) and `سهام` (shares) now match only as whole words.** The live backfill caught
+  `میخوام` ("I want") being read as a loan and `شرکت سهامی بیمه ایران` ("Insurance Company of
+  Iran") as a stock offer. `وام ۵ ساله`, `وام‌ها` and `سهام ارزشمند` still count; `میخوام`,
+  `نوامبر`, `وامها` and `سهامی` no longer do. Every other phishing phrase is unchanged.
+- **Invoices and insurance notices are service updates, not ads:** `فاکتور`, `مبلغ خرید`,
+  `وصول` and `بیمه نامه` now get the same service-update discount as `سفارش شما`/`رهگیری`, so a
+  store invoice with a link or an insurance premium receipt with a status link is no longer
+  quarantined.
+- Loan and investment advertisements (`وام ۵ ساله …`, `صندوق سهام ارزشمند … ipgd.ir/tpl`) are
+  still Spam at NORMAL.
+- **Upgrading re-judges existing messages once** (algorithm version 3): installs coming from
+  v3.11.30 clear only the derived classification tables and rerun the Smart Categories backfill,
+  so conversations mis-filed by the old substring rule return to the Inbox; messages, manual spam
+  flags, blocks and AI grants are untouched.
+- Shared algorithm fix with GOD AI 0.66.x (`MSG-GA-002`); purely local, no network.
+
+---
+
 ## v3.11.30 — 2026-12-15
 
 ### 🛡️ Promotional campaigns like Filimo / Tapsi Food now land in Spam (MSG-GA-002)
