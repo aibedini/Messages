@@ -70,9 +70,54 @@ data class SpamPolicy(
 /** Pure rule matching and Persian/English normalization. No Android, no I/O. */
 object SpamRules {
 
-    private val urlPattern = Regex(
+    /** Scheme, `www`, Telegram/WhatsApp/Instagram and the classic shorteners. */
+    private val schemeUrlPattern = Regex(
         "(?i)(https?://|www\\.|t\\.me/|telegram\\.me/|wa\\.me/|instagram\\.com/|" +
             "bit\\.ly/|cutt\\.ly/|tinyurl\\.com/|goo\\.gl/|s\\.id/)\\S+"
+    )
+
+    /**
+     * TLDs a bare domain may end with. Deliberately curated: an unrestricted `[a-z]{2,}` would
+     * treat `report.pdf` or `track.example` as a link. Mirrored by the GOD AI Go classifier.
+     */
+    private val BARE_DOMAIN_TLDS = setOf(
+        // Iran + campaign/advertising TLDs
+        "ir", "com", "net", "org", "info", "biz", "io", "co", "tel", "me", "tv", "cc",
+        "app", "link", "site", "online", "shop", "store", "xyz", "top", "click", "live",
+        "news", "today", "sale", "vip", "pro", "club", "dev", "ai", "so", "to", "ws",
+        "tk", "ml", "ga", "cf", "work", "life", "world", "space", "website", "fun",
+        "icu", "buzz", "lol", "sbs", "cyou", "cfd", "monster", "quest", "bond",
+        // Shorteners / redirectors
+        "ly", "gl", "id", "gd", "im", "sh", "gg", "fm", "be",
+        // Common ccTLDs
+        "us", "uk", "de", "fr", "ca", "au", "ru", "tr", "ae", "sa", "qa", "kw", "om",
+        "bh", "iq", "af", "pk", "in", "cn", "jp", "kr", "br", "mx", "ar", "cl", "za",
+        "eg", "jo", "lb", "sy", "ye", "ps", "kz", "by", "ua", "uz", "am", "ge", "az",
+        "tm", "kg", "tj", "mn", "md", "rs", "ba", "mk", "al", "bg", "ro", "hu", "cz",
+        "gr", "pt", "es", "nl", "se", "pl", "ch", "at", "dk", "no", "fi", "ie", "is",
+        "eu", "nz", "sg", "my", "th", "vn", "ph", "hk", "tw",
+    )
+
+    /**
+     * A bare domain such as `r.filimo.com/fsb` or `tpfd.ir/pqAUVQ` — the form campaign SMS actually
+     * use, with no `http://` and no `www.`.
+     *
+     * The TLD must be one of [BARE_DOMAIN_TLDS] (so plain numbers, prices, dates, IP addresses and
+     * file names such as `report.pdf` cannot match, and non-TLDs like `track.example` are left to
+     * the scheme regex), and the lookbehind keeps e-mail addresses (`info@shop.ir`) out.
+     *
+     * MSG-GA-002: kept in sync with `SpamHeuristics` (the heuristic and the `HAS_LINK` rule must
+     * agree on what a link is) and mirrored by the GOD AI Go classifier.
+     */
+    private val bareDomainPattern = Regex(
+        "(?i)(?<![a-z0-9._%+@/-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+" +
+            "(?:" + BARE_DOMAIN_TLDS.joinToString("|") + ")" +
+            "(?![a-z0-9-])(?::\\d{1,5})?(?:/[^\\s]*)?"
+    )
+
+    /** Known URL shorteners / campaign redirectors. */
+    private val knownShortLinkMarkers = listOf(
+        "bit.ly/", "cutt.ly/", "tinyurl.com/", "goo.gl/", "s.id/", "t.me/",
     )
 
     fun normalizeText(raw: String): String = DigitNormalizer.toAsciiDigits(raw)
@@ -103,7 +148,7 @@ object SpamRules {
             SpamRuleType.PHRASE ->
                 value.isNotBlank() && body.contains(value)
 
-            SpamRuleType.HAS_LINK -> urlPattern.containsMatchIn(body)
+            SpamRuleType.HAS_LINK -> containsLink(body)
 
             SpamRuleType.REGEX -> value.isNotBlank() && runCatching {
                 Regex(value, RegexOption.IGNORE_CASE).containsMatchIn(body)
@@ -113,6 +158,60 @@ object SpamRules {
 
     fun firstMatch(policy: SpamPolicy, rawSender: String, rawBody: String): SpamRule? =
         policy.rules.firstOrNull { matches(it, rawSender, rawBody) }
+
+    // ── Link detection (shared with SpamHeuristics and style learning) ──────
+
+    /**
+     * True when [body] contains a link in ANY supported form: `scheme://`, `www.`, a Telegram /
+     * WhatsApp / Instagram link, a known shortener, or a bare domain.
+     */
+    fun containsLink(body: String): Boolean = links(body).isNotEmpty()
+
+    /**
+     * Every link match in [body], source order, de-duplicated. Takes an already-normalized body
+     * (both callers normalize first: `SpamRules.matches` folds Persian characters, `SpamHeuristics`
+     * only folds digits — ASCII links are identical under either form).
+     */
+    fun links(body: String): List<String> {
+        if (body.isEmpty()) return emptyList()
+        val found = LinkedHashSet<String>()
+        schemeUrlPattern.findAll(body).forEach { found += it.value }
+        bareDomainPattern.findAll(body).forEach { found += it.value }
+        return found.toList()
+    }
+
+    /**
+     * True when a link is a known shortener OR a campaign link whose path is a short token
+     * (`/fsb`, `/pqAUVQ`, `/yj1892`).
+     */
+    fun containsShortLink(body: String): Boolean {
+        if (body.isEmpty()) return false
+        if (knownShortLinkMarkers.any { body.contains(it) }) return true
+        return links(body).any { campaignShortToken(it) != null }
+    }
+
+    /**
+     * The campaign code of [link] when its path is one short token, else null.
+     *
+     * The path must be a single segment (query/fragment ignored) of 2–12 ASCII alphanumerics. A
+     * multi-segment path, a long slug or a token with separators is a normal page, not a campaign
+     * redirect. Deliberately pure so both repos and the JVM tests can pin it.
+     */
+    fun campaignShortToken(link: String): String? {
+        val withoutScheme = link.lowercase()
+            .removePrefix("https://")
+            .removePrefix("http://")
+        val slash = withoutScheme.indexOf('/')
+        if (slash < 0) return null
+        val path = withoutScheme.substring(slash + 1)
+            .substringBefore('?')
+            .substringBefore('#')
+            .trim('/')
+            .trim { !it.isLetterOrDigit() }
+        if (path.length !in MIN_CAMPAIGN_TOKEN_LENGTH..MAX_CAMPAIGN_TOKEN_LENGTH) return null
+        if (path.contains('/')) return null
+        return path.takeIf { token -> token.all { it in 'a'..'z' || it in '0'..'9' } }
+    }
 
     /** True when the sender is a learned sender/prefix from a prior report. */
     fun learnedMatch(learnedSenders: Set<String>, rawSender: String): Boolean {
@@ -184,8 +283,8 @@ object SpamRules {
             .take(MAX_STYLE_TOKENS)
             .forEach { token -> keys += "t:" + sha256(token) }
 
-        urlPattern.findAll(body).forEach { match ->
-            domainOf(match.value)?.let { keys += "d:$it" }
+        links(body).forEach { match ->
+            domainOf(match)?.let { keys += "d:$it" }
         }
         return keys
     }
@@ -217,7 +316,9 @@ object SpamRules {
             .removePrefix("www.")
             .substringBefore('/')
             .substringBefore('?')
+            .substringBefore('#')
             .trim()
+            .trimEnd { !it.isLetterOrDigit() }
         return cleaned.takeIf { it.contains('.') && it.length >= 4 }
     }
 
@@ -229,6 +330,9 @@ object SpamRules {
     private val TOKEN_SPLIT = Regex("""[\s.,!?:؛،«»()\[\]"'/\-]+""")
 
     private const val MAX_STYLE_TOKENS = 16
+
+    private const val MIN_CAMPAIGN_TOKEN_LENGTH = 2
+    private const val MAX_CAMPAIGN_TOKEN_LENGTH = 12
 
     private val STOP_WORDS = setOf(
         "سلام", "درود", "خوب", "خوبی", "برای", "است", "هست", "بود", "شود", "شد",

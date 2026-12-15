@@ -56,6 +56,24 @@ class SmartCategoriesContractTest {
     }
 
     @Test
+    fun `an automatic SPAM classification resolves to SPAM without a user report`() {
+        // MSG-GA-002: MessageClassifier writes category = "SPAM" into conversation_classification.
+        // Home's `observeSmartCategories` feeds that projection through this resolver, so the
+        // auto-spam thread lands in the SPAM folder with no user action.
+        val effective = ConversationCategoryResolver.effectiveCategories(
+            automatic = listOf(ThreadCategoryRow(threadId = 21L, category = "SPAM")),
+            overrides = emptyList()
+        )
+        assertEquals(1, effective.size)
+        assertEquals(21L, effective.single().threadId)
+        assertEquals(MessageCategory.SPAM, effective.single().category)
+        assertTrue(
+            "SPAM is served by the dedicated folder tab, never by a category chip",
+            CategoryFilter.displayOrder.none { it.category == MessageCategory.SPAM }
+        )
+    }
+
+    @Test
     fun `a null override follows the automatic category`() {
         val effective = ConversationCategoryResolver.effectiveCategories(
             automatic = listOf(ThreadCategoryRow(threadId = 3L, category = "TRANSACTION")),

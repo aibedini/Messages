@@ -37,7 +37,12 @@ fun interface KnownContactLookup {
  *     "۱ میلیون تومان بهت بدهکارم" would be filed as a bank transaction.
  *  3. TRANSACTION — bank/money movement, receipts, invoices. A security OTP is
  *     never a transaction (rule 1 claimed it) and promotional copy is never a
- *     transaction (guarded below).
+ *     transaction (guarded below). MSG-GA-002: a WEAK transaction reading (two
+ *     generic markers such as خرید + قسط, no money-movement verb) also yields
+ *     to a high-confidence SPAM verdict, so an installment-sale campaign that
+ *     merely mentions "خرید قسطی" is filed under Spam instead of Transactions.
+ *     A STRONG money-movement marker (واریز، برداشت، موجودی، تراکنش، debited,
+ *     credited, …) still wins over the heuristic.
  *  4. SPAM — only when the local [SpamHeuristics] reach their high threshold:
  *     service-sender shape plus promotional/phishing language plus a link or a
  *     call to action. A plain discount remains PROMOTION; a known contact is
@@ -121,9 +126,14 @@ class MessageClassifier(
         }
 
         // ── 3. TRANSACTION ──────────────────────────────────────────────────
+        // The spam verdict is computed here (pure and cheap) so the transaction guard can tell a
+        // high-confidence campaign apart from a receipt. It is only consulted after OTP and the
+        // known-contact exemption above, so the priority order is unchanged.
         val promoMarker = firstMatch(PROMO_MARKERS, lower)
+        val spam = SpamHeuristics.assess(sender, text, knownContact = known, policy = spamPolicy)
+        val autoSpam = type == INBOX_MESSAGE_TYPE && spam.isSpam
         if (promoMarker == null || promoMarker !in STRONG_PROMO_MARKERS) {
-            transactionConfidence(lower)?.let { confidence ->
+            transactionConfidence(lower, suppressedByAutoSpam = autoSpam)?.let { confidence ->
                 return ClassificationResult(
                     MessageCategory.TRANSACTION,
                     confidence,
@@ -135,8 +145,7 @@ class MessageClassifier(
         // ── 4. SPAM — high-confidence local heuristic ───────────────────────
         // Only an INBOX message can be spam. Classifying the user's own outgoing text as spam would
         // hide their side of a conversation; a sent advertisement is still just a sent message.
-        val spam = SpamHeuristics.assess(sender, text, knownContact = known, policy = spamPolicy)
-        if (type == INBOX_MESSAGE_TYPE && spam.isSpam) {
+        if (autoSpam) {
             return ClassificationResult(
                 MessageCategory.SPAM,
                 spam.score,
@@ -226,14 +235,19 @@ class MessageClassifier(
      *  - a bill/invoice/currency mention needs a SECOND marker, so an
      *    incidental "تومان" cannot turn an ordinary sentence into a receipt;
      *  - marketing copy without an unsubscribe footer ("buy now", "offer") is
-     *    left to the promotion rules instead.
+     *    left to the promotion rules instead;
+     *  - MSG-GA-002: a message that the local heuristic already calls SPAM
+     *    (link + campaign promo, e.g. "خرید قسطی … b2n.ir/yj1892") is never
+     *    claimed by a weak transaction reading. Strong money-movement markers
+     *    were returned above and still win.
      */
-    private fun transactionConfidence(lower: String): Float? {
+    private fun transactionConfidence(lower: String, suppressedByAutoSpam: Boolean = false): Float? {
         val markers = TX_MARKERS.filter { lower.contains(it) }
         if (markers.isEmpty()) return null
         if (markers.any { it in STRONG_TX_MARKERS }) return TX_STRONG
         if (markers.size < 2) return null
         if (EXTRA_MARKETING_MARKERS.any { lower.contains(it) }) return null
+        if (suppressedByAutoSpam) return null
         return TX_BASE
     }
 

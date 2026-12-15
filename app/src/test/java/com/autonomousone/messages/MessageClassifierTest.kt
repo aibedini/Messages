@@ -267,6 +267,84 @@ class MessageClassifierTest {
         assertEquals(MessageCategory.PERSONAL, result.category)
     }
 
+    // ── MSG-GA-002: real promotional campaigns classify SPAM ────────────────
+
+    @Test
+    fun `the real Filimo and Tapsi campaigns are SPAM`() {
+        val campaigns = listOf(
+            "اشتراک رایگان برای شما 🎁 با فیلیمو مدرسه درس‌هاتو راحت‌تر یاد بگیر 🎒 کد تخفیف: flmom r.filimo.com/fsb لغو 11",
+            "تا ۵۰٪ تخفیف بیشتر 🍔 چله تایم تپسی فود 🎈 tpfd.ir/pqAUVQ لغو 11",
+        )
+        for (body in campaigns) {
+            // The live sender was the service mobile number 989810004044, not a short code.
+            val result = classifier().classify("+989810004044", body, inbox)
+            assertEquals("expected SPAM for: $body", MessageCategory.SPAM, result.category)
+            assertFalse(result.isOtp)
+            assertTrue(result.confidence >= 0.7f)
+        }
+    }
+
+    @Test
+    fun `the other live promotional examples are SPAM`() {
+        val campaigns = listOf(
+            "160 000 تومان تخفیف سفارش از رستوران فارسی کد 3x9pk فقط امروز سفارش از اسنپفود https zaya.io/frs",
+            "شروع یلدای تلاش نت بازی شانس تخفیف ویژه talashnet.com لغو11",
+            "خرید قسطی انواع تلویزیون اشتراک فیلیمو و100گیگ اینترنت b2n.ir/yj1892",
+            "بازگشایی فروش شلتر کلود ... با کد تخفیفمون 10% تخفیف خرید سرویس ...",
+        )
+        for (body in campaigns) {
+            val result = classifier().classify("20001", body, inbox)
+            assertEquals("expected SPAM for: $body", MessageCategory.SPAM, result.category)
+        }
+    }
+
+    @Test
+    fun `a weak transaction reading never swallows an installment-sale campaign`() {
+        // "خرید" and "قسط" are both weak TX markers (no money-movement verb). Before MSG-GA-002
+        // the transaction rule claimed this message and it never reached the spam heuristic.
+        val result = classifier().classify(
+            "20001",
+            "خرید قسطی انواع تلویزیون اشتراک فیلیمو و100گیگ اینترنت b2n.ir/yj1892",
+            inbox
+        )
+        assertEquals(MessageCategory.SPAM, result.category)
+    }
+
+    @Test
+    fun `a bank movement with strong markers still outranks the spam heuristic`() {
+        // Strong TX markers (واریز / حساب شما) stay TRANSACTION even when promo wording and a link
+        // are present; only a WEAK transaction reading yields to an auto-SPAM verdict.
+        val result = classifier().classify(
+            "20001",
+            "مبلغ ۵۰۰,۰۰۰ ریال به حساب شما واریز شد. تخفیف ویژه https://shop.example",
+            inbox
+        )
+        assertEquals(MessageCategory.TRANSACTION, result.category)
+    }
+
+    @Test
+    fun `tracking updates and bank warnings are never auto-SPAM`() {
+        val negatives = listOf(
+            "سفارش شما ارسال شد. کد رهگیری: https://track.example/123",
+            "خرید شما با موفقیت انجام شد. رهگیری: https://track.example/1",
+            "رمز دوم خود را هرگز به کسی ندهید",
+        )
+        for (body in negatives) {
+            val result = classifier().classify("20001", body, inbox)
+            assertTrue("must not be SPAM: $body (was ${result.category})", result.category != MessageCategory.SPAM)
+        }
+    }
+
+    @Test
+    fun `a known contact sending the real Filimo campaign stays PERSONAL`() {
+        val result = classifier().classify(
+            "+989121234567",
+            "اشتراک رایگان برای شما 🎁 با فیلیمو مدرسه درس‌هاتو راحت‌تر یاد بگیر 🎒 کد تخفیف: flmom r.filimo.com/fsb لغو 11",
+            inbox
+        )
+        assertEquals(MessageCategory.PERSONAL, result.category)
+    }
+
     // ── Number look-alikes: not an OTP, not a transaction ──────────────────
 
     @Test

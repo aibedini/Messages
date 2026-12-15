@@ -18,6 +18,16 @@ import kotlin.math.min
  * transaction messages are handled by [MessageClassifier] BEFORE this object is consulted, so a
  * bank receipt or a verification code can never be quarantined by a stray word.
  *
+ * MSG-GA-002 — campaign SMS (Filimo, Tapsi Food, Snapfood, …) arrive as bare domains
+ * (`r.filimo.com/fsb`, `tpfd.ir/pqAUVQ`) with a Persian discount offer, a CTA and a bulk-ad
+ * opt-out footer (`لغو 11`). The shared algorithm mirrored by the GOD AI Go classifier therefore:
+ *
+ *  - detects bare domains in addition to scheme/`www`/known-shortener links, and recognises a
+ *    campaign short link by its 2–12 alphanumeric path token;
+ *  - counts a percentage-discount regex as one extra promotional hit;
+ *  - adds a +0.25 bulk-ad opt-out bonus ONLY when a link AND promotional copy are present (a plain
+ *    unsubscribe footer without a link stays below the threshold, as an existing test pins).
+ *
  * A [SpamPolicy] supplies the user's level, custom rules and learned sender keys. Manual rules are
  * deterministic and run even when the level is OFF; learned keys only boost an already-suspicious
  * message. Everything here is pure and local: no network, no body logged, no model download.
@@ -26,6 +36,17 @@ object SpamHeuristics {
 
     /** Score at or above which the conversation is treated as spam. */
     const val THRESHOLD = 0.70f
+
+    /**
+     * Version of the on-device spam algorithm (heuristics + link detection).
+     *
+     * Bump this whenever a change can move an EXISTING message between categories: stored
+     * classifications are derived data from the version that was installed at ingest time, and
+     * [com.autonomousone.messages.classification.SpamHeuristicRescan] reclassifies them once per
+     * version at app start. Version 2 = MSG-GA-002 (bare domains, campaign short links, expanded
+     * Persian promo/CTA, bulk-ad opt-out bonus).
+     */
+    const val ALGORITHM_VERSION = 2
 
     const val KIND_UNKNOWN = "UNKNOWN"
     const val KIND_PROMOTION = "PROMOTION"
@@ -42,6 +63,8 @@ object SpamHeuristics {
         CALL_TO_ACTION,
         SERVICE_SENDER,
         OPT_OUT,
+        /** A link + promo + bulk-ad footer (`لغو 11`, `پیامک تبلیغاتی`, …) — campaign pattern. */
+        BULK_OPT_OUT,
         CUSTOM_RULE,
         LEARNED_SENDER,
         LEARNED_STYLE,
@@ -92,12 +115,16 @@ object SpamHeuristics {
         val personLike = !hasLetter && digits in MSISDN_MIN_DIGITS..MSISDN_MAX_DIGITS
         val serviceSender = shortCode || hasLetter || (digits > 0 && !personLike)
 
-        val promoHits = PROMO_MARKERS.count { body.contains(it) }
+        // A percentage discount ("50%", "۵۰٪", "۵۰ درصد") is one extra promotional hit on top of the
+        // vocabulary markers. It alone also counts as promotional copy, so "50% off" is not neutral.
+        val percentDiscount = if (PERCENT_DISCOUNT_PATTERN.containsMatchIn(body)) 1 else 0
+        val promoHits = PROMO_MARKERS.count { body.contains(it) } + percentDiscount
         val phishingHits = PHISHING_MARKERS.count { body.contains(it) }
-        val hasLink = URL_PATTERN.containsMatchIn(body)
-        val hasShortLink = SHORT_LINK_MARKERS.any { body.contains(it) }
+        val hasLink = SpamRules.containsLink(body)
+        val hasShortLink = SpamRules.containsShortLink(body)
         val hasCallToAction = CTA_MARKERS.any { body.contains(it) }
         val hasOptOut = OPT_OUT_MARKERS.any { body.contains(it) }
+        val hasBulkOptOutFooter = BULK_OPT_OUT_MARKERS.any { body.contains(it) }
         val serviceUpdate = SERVICE_UPDATE_MARKERS.any { body.contains(it) }
         val appPromo = APP_PROMO_MARKERS.any { body.contains(it) }
         val appStoreLink = APP_STORE_DOMAINS.any { body.contains(it) }
@@ -149,6 +176,14 @@ object SpamHeuristics {
         if (hasOptOut) {
             score -= 0.15f
             reasons += Reason.OPT_OUT
+        }
+        // A bulk-ad footer (`لغو 11`, `پیامک تبلیغاتی`, `unsubscribe`, …) is only campaign evidence
+        // when the message ALSO carries a link and promotional copy. Otherwise "Big sale this week
+        // only! Reply STOP to unsubscribe" (no link) would be pushed over the bar by its own
+        // unsubscribe line, which is the opposite of what an opt-out footer means.
+        if (hasBulkOptOutFooter && hasLink && promoHits > 0) {
+            score += 0.25f
+            reasons += Reason.BULK_OPT_OUT
         }
         // An unknown mobile number is not automatically a service, but when it pairs promotional
         // copy with a link/CTA it is the same unsolicited-ad pattern. A known contact returned
@@ -203,14 +238,26 @@ object SpamHeuristics {
     /**
      * Advertising/discount vocabulary (Persian + English). Kept specific: “sale” alone must not
      * match “salary”, and “off” is deliberately absent because it occurs inside ordinary words.
+     *
+     * `تخفیف ویژه` and `تخفیف بیشتر` are compound campaign markers on top of the bare `تخفیف`;
+     * they are distinct hits because a message that says "تخفیف ویژه" has two independent promo
+     * signals. MSG-GA-002 keeps this list in sync with the GOD AI Go classifier.
      */
     private val PROMO_MARKERS = listOf(
-        "تخفیف", "حراج", "فروش ویژه", "جشنواره", "کد تخفیف", "پیشنهاد ویژه",
+        "تخفیف", "تخفیف ویژه", "تخفیف بیشتر", "حراج", "فروش ویژه", "جشنواره",
+        "کد تخفیف", "پیشنهاد ویژه",
         "فقط امروز", "رایگان", "هدیه", "خرید", "فروشگاه",
         "اشتراک", "پکیج", "بسته اینترنت", "تبلیغ", "لغو تبلیغ",
         "discount", "sale", "free", "offer", "shop", "buy now", "order now",
         "limited time", "promo", "coupon", "deal",
     )
+
+    /**
+     * A percentage discount: `50%`, `۵۰٪`, `۵۰ درصد`. Counted as ONE extra promotional hit (see
+     * [assess]); the body is digit-normalized before matching, so Persian numerals already read as
+     * ASCII.
+     */
+    private val PERCENT_DISCOUNT_PATTERN = Regex("""(?:\d{1,2}\s*[%٪])|درصد""")
 
     /**
      * Phishing / scam vocabulary. These words are common in fraud and rare in legitimate personal
@@ -228,6 +275,9 @@ object SpamHeuristics {
     private val CTA_MARKERS = listOf(
         "کلیک", "ثبت نام", "ثبتنام", "خرید", "سفارش", "دانلود", "نصب", "عضویت",
         "دریافت", "ارسال", "پاسخ", "تماس", "شماره را", "لینک",
+        // MSG-GA-002 campaign verbs ("یاد بگیر", "تماشا کن", "استفاده کنید", "بخر").
+        "بگیر", "بگیرید", "بخر", "بخرید", "یاد بگیر", "تماشا", "استفاده کن",
+        "استفاده کنید",
         "click", "buy", "order", "claim", "subscribe", "register", "download",
         "reply", "call",
     )
@@ -255,6 +305,15 @@ object SpamHeuristics {
         "لغو", "unsubscribe", "reply stop", "stop to", "لغو 11", "لغو تبلیغ",
     )
 
+    /**
+     * Bulk-ad footers (Iranian "لغو 11" / "پیامک تبلیغاتی" and English unsubscribe lines). Only a
+     * campaign hint when a link and promotional copy are present; see the bonus in [assess].
+     */
+    private val BULK_OPT_OUT_MARKERS = listOf(
+        "لغو 11", "لغو11", "لغو تبلیغ", "لغو تبلیغات", "پیامک تبلیغاتی",
+        "unsubscribe", "reply stop", "stop to",
+    )
+
     /** Receipts, order tracking and security notices — not advertising. */
     private val SERVICE_UPDATE_MARKERS = listOf(
         "سفارش شما", "خرید شما", "ارسال شد", "تحویل", "رهگیری", "پیگیری",
@@ -263,13 +322,4 @@ object SpamHeuristics {
         "payment successful", "transaction",
     )
 
-    /** http(s), www, Telegram/WhatsApp/Instagram links and common shorteners. */
-    private val URL_PATTERN = Regex(
-        "(?i)(https?://|www\\.|t\\.me/|telegram\\.me/|wa\\.me/|instagram\\.com/|" +
-            "bit\\.ly/|cutt\\.ly/|tinyurl\\.com/|goo\\.gl/|s\\.id/)\\S+"
-    )
-
-    private val SHORT_LINK_MARKERS = listOf(
-        "bit.ly/", "cutt.ly/", "tinyurl.com/", "goo.gl/", "s.id/", "t.me/",
-    )
 }

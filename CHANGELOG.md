@@ -8,6 +8,28 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 ---
 
+## v3.11.30 — 2026-12-15
+
+### 🛡️ Promotional campaigns like Filimo / Tapsi Food now land in Spam (MSG-GA-002)
+
+- **The on-device spam shield understands the campaigns Iranian services actually send:**
+  bare-domain links (`r.filimo.com/fsb`, `tpfd.ir/pqAUVQ`, `zaya.io/frs`, `b2n.ir/yj1892`,
+  `u.sha.tel/1hwbyq`), campaign short links, `تخفیف ویژه` / `تخفیف بیشتر` and percentage
+  discounts, plus new call-to-action verbs (`بگیر`, `بخر`, `تماشا`, `استفاده کنید`, …).
+- **Bulk-ad footers only count when they prove a campaign.** `لغو 11` / `لغو تبلیغات` /
+  `پیامک تبلیغاتی` adds a signal only when the same message also carries a link and promo copy;
+  a plain “Reply STOP to unsubscribe” sale stays a Promotion.
+- **Existing ads are reclassified once after the upgrade:** the app clears only its derived
+  category tables (never messages, manual spam flags, blocks or AI grants) and re-runs the
+  checkpointed Smart Categories backfill on an IO thread at start-up.
+- **A weak transaction reading no longer hides an installment-sale ad:**
+  `خرید قسطی … b2n.ir/yj1892` is filed as Spam, while banks’ strong money-movement messages
+  (واریز/برداشت/موجودی/تراکنش), OTPs, tracking updates and known contacts keep their existing
+  priority.
+- Shared algorithm with GOD AI 0.66 (`MSG-GA-002`); purely local, deterministic, no network.
+
+---
+
 ## v3.11.29 — 2026-12-13
 
 ### 📤 Sent messages reach GOD AI live

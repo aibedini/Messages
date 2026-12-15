@@ -16,6 +16,7 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.autonomousone.messages.classification.SpamHeuristicRescan
 import com.autonomousone.messages.diagnostics.DebugFrameMetrics
 import com.autonomousone.messages.diagnostics.DebugStrictMode
 import com.autonomousone.messages.diagnostics.DiagnosticsPreferences
@@ -66,6 +67,7 @@ class MessagesApp : Application() {
         // once at startup (throttled to 7 days) so the history is waiting in
         // the outbox when the user finally links a browser.
         maybeTriggerStartupCloudBackfill()
+        maybeReclassifyForSpamHeuristicUpgrade()
         scheduleSmartCategoryBackfill()
         scheduleOutboxCleanup()
         scheduleInboundPersistRetry()
@@ -223,6 +225,26 @@ class MessagesApp : Application() {
             // Classification is best-effort: a scheduling failure must never
             // stop the app from starting or from receiving messages.
             Log.w("CATEGORY", "smart-category backfill could not be scheduled", e)
+        }
+    }
+
+    /**
+     * MSG-GA-002 — one-time reclassification after the local spam heuristic changes.
+     *
+     * A heuristic upgrade can move existing conversations the old version called PROMOTION into
+     * Spam, but the classification tables are DERIVED data produced by the algorithm version that
+     * was installed when each message arrived. [SpamHeuristicRescan] clears those projections and
+     * re-enqueues the checkpointed backfill once per algorithm version; it touches no provider
+     * messages, spam flags, blocks or AI grants.
+     *
+     * Non-blocking: [SpamHeuristicRescan.startOnAppStart] only launches work on [diagnosticsScope]
+     * (IO). Best-effort: a scheduling failure must never delay or stop the app starting.
+     */
+    private fun maybeReclassifyForSpamHeuristicUpgrade() {
+        try {
+            SpamHeuristicRescan.startOnAppStart(this, diagnosticsScope)
+        } catch (e: Throwable) {
+            Log.w("SPAM_RESCAN", "spam heuristic upgrade rescan could not be scheduled", e)
         }
     }
 
