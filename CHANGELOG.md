@@ -8,6 +8,18 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 ---
 
+## v3.11.32 — 2026-12-26
+
+### 📨 Send results are read correctly again
+
+- **The app no longer reads every send result as `0`.** The SMS and MMS status receivers asked for
+  Android's result code after `goAsync()`, which always answers `0`. A successful SMS was recorded
+  as "send status unknown", and real failures (radio off, no service, rate limit) lost their reason.
+- **A delivery report no longer overwrites the recorded send result** and its failure reason.
+- Messages sent before this update keep the status already recorded for them.
+
+---
+
 ## v3.11.31 — 2026-12-15
 
 ### 🎯 Fewer false positives in the spam shield (MSG-GA-002)

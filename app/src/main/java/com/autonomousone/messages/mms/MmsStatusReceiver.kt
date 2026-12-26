@@ -35,10 +35,10 @@ import kotlinx.coroutines.launch
 class MmsStatusReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        // Captured before onReceive returns; the broadcast is kept alive until the durable work is
-        // done, exactly as the SMS receiver does.
-        val pendingResult = goAsync()
+        // Read resultCode BEFORE goAsync(), which would make it read 0. The broadcast is then kept
+        // alive until the durable work is done, exactly as the SMS receiver does.
         val resultCode = resultCode
+        val pendingResult = goAsync()
         appScope.launch {
             try {
                 val mmsId = intent.getLongExtra(EXTRA_MMS_ID, -1L)

@@ -40,10 +40,11 @@ import kotlinx.coroutines.launch
 class SmsStatusReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        // Capture BroadcastReceiver.resultCode before leaving onReceive, then
-        // keep the broadcast alive until provider + ledger persistence finish.
-        val pendingResult = goAsync()
+        // Read resultCode BEFORE goAsync(): goAsync() detaches the pending result from the
+        // receiver, and getResultCode() then answers 0 for every callback, RESULT_OK included.
         val callbackResultCode = resultCode
+        // Keep the broadcast alive until provider + ledger persistence finish.
+        val pendingResult = goAsync()
         val finished = java.util.concurrent.atomic.AtomicBoolean(false)
         val finishOnce = { if (finished.compareAndSet(false, true)) pendingResult.finish() }
         val work = appScope.launch {
@@ -359,14 +360,18 @@ class SmsStatusReceiver : BroadcastReceiver() {
         // callbacks" and "an ambiguous result arrived", and a restart that cannot tell them apart
         // reports a possibly-sent message as still in progress (or worse, as sent). This is the write
         // that makes an ambiguous outcome survive process death and reboot.
-        recordTransportState(
-            context = context,
-            ledgerDao = ledgerDao,
-            rowId = rowId,
-            partCount = partCount,
-            callbackResultCode = callbackResultCode,
-            radioErrorCode = intent.getIntExtra("errorCode", 0).takeIf { it != 0 }
-        )
+        // SENT callbacks only: a delivery report's result code is not the send result, and writing it
+        // here would replace the recorded send result and its failure reason.
+        if (!delivered) {
+            recordTransportState(
+                context = context,
+                ledgerDao = ledgerDao,
+                rowId = rowId,
+                partCount = partCount,
+                callbackResultCode = callbackResultCode,
+                radioErrorCode = intent.getIntExtra("errorCode", 0).takeIf { it != 0 }
+            )
+        }
 
         // ── APP-OWNED DELIVERY EVIDENCE ─────────────────────────────────────
         //
