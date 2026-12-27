@@ -365,7 +365,7 @@ class GatewayService : Service() {
                 GatewayServer(
                     this,
                     prefs.port,
-                    prefs.apiKey,
+                    { prefs.apiKey },
                     bindAllInterfaces = prefs.bindAllInterfaces
                 ) { logMsg -> _logFlow.tryEmit(logMsg) }
             },

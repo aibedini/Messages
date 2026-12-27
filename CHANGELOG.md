@@ -8,6 +8,18 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 ---
 
+## v3.11.33 — 2026-12-27
+
+### 🔑 A saved device key is used right away
+
+- **Saving a new device key no longer needs a Force stop.** The gateway screen and the running
+  service each kept their own copy of the key, so the service went on sending the old one and
+  GMweb answered `HTTP 401`. There is now one copy for the whole app.
+- The same applies to the webhook secret, the registration secret and the gateway token, and the
+  LAN REST server now checks each request against the current API key.
+
+---
+
 ## v3.11.32 — 2026-12-26
 
 ### 📨 Send results are read correctly again

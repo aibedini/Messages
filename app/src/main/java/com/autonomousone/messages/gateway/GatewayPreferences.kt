@@ -11,12 +11,10 @@ class GatewayPreferences(context: Context) {
 
     private val prefs: SharedPreferences = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
-    @Volatile private var _apiKey: String? = null
-    @Volatile private var _webhookSecret: String? = null
-    @Volatile private var _gatewayToken: String? = null
-    @Volatile private var _registrationSecret: String? = null
-
     companion object {
+        /** Process-wide on purpose: the UI and the running service hold separate instances. */
+        private val secrets = SecretCache()
+
         private const val PREF_NAME = "sms_gateway_prefs"
         // Marker prefix identifying values encrypted with the Android Keystore.
         private const val ENC_PREFIX = "enc:v1:"
@@ -144,24 +142,17 @@ class GatewayPreferences(context: Context) {
      * legacy plaintext values are migrated transparently on first read.
      */
     var apiKey: String
-        get() {
-            _apiKey?.let { return it }
+        get() = secrets.get(KEY_API_KEY) {
             val stored = prefs.getString(KEY_API_KEY, null)
-            if (!stored.isNullOrBlank()) {
-                val v = if (stored.startsWith(ENC_PREFIX)) {
-                    SecureStore.decrypt(stored.removePrefix(ENC_PREFIX)) ?: generateNewApiKey()
-                } else {
-                    storeEncrypted(KEY_API_KEY, stored)
-                    stored
-                }
-                _apiKey = v
-                return v
+            when {
+                stored.isNullOrBlank() -> null
+                stored.startsWith(ENC_PREFIX) -> SecureStore.decrypt(stored.removePrefix(ENC_PREFIX))
+                else -> stored.also { storeEncrypted(KEY_API_KEY, it) }
             }
-            return generateNewApiKey()
-        }
+        } ?: generateNewApiKey()
         set(value) {
             val clean = value.replace(Regex("[\\r\\n]"), "")
-            _apiKey = clean
+            secrets.set(KEY_API_KEY, clean)
             storeEncrypted(KEY_API_KEY, clean)
         }
 
@@ -174,22 +165,10 @@ class GatewayPreferences(context: Context) {
      * payloads (sent as the X-Signature header). Encrypted at rest.
      */
     var webhookSecret: String
-        get() {
-            _webhookSecret?.let { return it }
-            val stored = prefs.getString(KEY_WEBHOOK_SECRET, null)
-            if (stored.isNullOrBlank()) return ""
-            val v = if (stored.startsWith(ENC_PREFIX)) {
-                SecureStore.decrypt(stored.removePrefix(ENC_PREFIX)) ?: ""
-            } else {
-                storeEncrypted(KEY_WEBHOOK_SECRET, stored)
-                stored
-            }
-            _webhookSecret = v
-            return v
-        }
+        get() = readSecret(KEY_WEBHOOK_SECRET)
         set(value) {
             val clean = value.trim()
-            _webhookSecret = clean
+            secrets.set(KEY_WEBHOOK_SECRET, clean)
             storeEncrypted(KEY_WEBHOOK_SECRET, clean)
         }
 
@@ -400,22 +379,10 @@ class GatewayPreferences(context: Context) {
 
     /** Bearer token issued by the backend. Encrypted at rest with the Android Keystore. */
     var gatewayToken: String
-        get() {
-            _gatewayToken?.let { return it }
-            val stored = prefs.getString(KEY_GATEWAY_TOKEN, null)
-            if (stored.isNullOrBlank()) return ""
-            val v = if (stored.startsWith(ENC_PREFIX)) {
-                SecureStore.decrypt(stored.removePrefix(ENC_PREFIX)) ?: ""
-            } else {
-                storeEncrypted(KEY_GATEWAY_TOKEN, stored)
-                stored
-            }
-            _gatewayToken = v
-            return v
-        }
+        get() = readSecret(KEY_GATEWAY_TOKEN)
         set(value) {
             val clean = value.trim()
-            _gatewayToken = clean
+            secrets.set(KEY_GATEWAY_TOKEN, clean)
             storeEncrypted(KEY_GATEWAY_TOKEN, clean)
         }
 
@@ -444,27 +411,15 @@ class GatewayPreferences(context: Context) {
      * a gateway or invalidate an existing registration. Encrypted at rest.
      */
     var registrationSecret: String
-        get() {
-            _registrationSecret?.let { return it }
-            val stored = prefs.getString(KEY_REGISTRATION_SECRET, null)
-            if (stored.isNullOrBlank()) return ""
-            val v = if (stored.startsWith(ENC_PREFIX)) {
-                SecureStore.decrypt(stored.removePrefix(ENC_PREFIX)) ?: ""
-            } else {
-                storeEncrypted(KEY_REGISTRATION_SECRET, stored)
-                stored
-            }
-            _registrationSecret = v
-            return v
-        }
+        get() = readSecret(KEY_REGISTRATION_SECRET)
         set(value) {
             val clean = value.trim()
-            _registrationSecret = clean
+            secrets.set(KEY_REGISTRATION_SECRET, clean)
             storeEncrypted(KEY_REGISTRATION_SECRET, clean)
         }
 
     fun clearCloudCredentials() {
-        _gatewayToken = null
+        secrets.remove(KEY_GATEWAY_TOKEN)
         prefs.edit()
             .remove(KEY_GATEWAY_ID)
             .remove(KEY_GATEWAY_TOKEN)
@@ -518,6 +473,16 @@ class GatewayPreferences(context: Context) {
     }
 
     // ── Encryption helpers ──
+
+    /** "" when unset or unreadable; an unreadable value is not cached, so it is retried. */
+    private fun readSecret(key: String): String = secrets.get(key) {
+        val stored = prefs.getString(key, null)
+        when {
+            stored.isNullOrBlank() -> null
+            stored.startsWith(ENC_PREFIX) -> SecureStore.decrypt(stored.removePrefix(ENC_PREFIX))
+            else -> stored.also { storeEncrypted(key, it) }
+        }
+    } ?: ""
 
     private fun storeEncrypted(key: String, plainValue: String) {
         // Encrypt on the dedicated keystore thread so Cipher.init binder IPC

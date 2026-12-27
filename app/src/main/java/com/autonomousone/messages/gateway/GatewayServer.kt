@@ -34,10 +34,13 @@ import java.util.concurrent.Executors
 class GatewayServer(
     private val context: Context,
     private val port: Int,
-    private val apiKey: String,
+    /** Read on every request, so a saved key applies to a server that is already running. */
+    private val apiKeyProvider: () -> String,
     private val bindAllInterfaces: Boolean = false,
     private val onRequestLog: ((String) -> Unit)? = null
 ) {
+
+    private val apiKey: String get() = apiKeyProvider()
     private var serverSocket: ServerSocket? = null
     // Dedicated single-thread acceptor so slow handlers can never starve accept().
     private val acceptExecutor = Executors.newSingleThreadExecutor { r ->
