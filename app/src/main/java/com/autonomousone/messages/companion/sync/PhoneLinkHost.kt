@@ -27,8 +27,10 @@ class PhoneLinkHost(
 
     /** True when the service should come back if it is killed. */
     fun onStart(startId: Int): Boolean {
+        val shown = show()
+        // Only now: until then the collector must not be able to stop with this start's id.
         latest = startId
-        if (!show() || status.value != LinkStatus.LINKED) {
+        if (!shown || status.value != LinkStatus.LINKED) {
             stopSelf(startId)
             return false
         }

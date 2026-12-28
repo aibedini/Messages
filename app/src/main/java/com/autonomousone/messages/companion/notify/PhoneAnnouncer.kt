@@ -79,7 +79,8 @@ class PhoneAnnouncer(
             record(done)
             for ((notice, ids) in notices) {
                 withContext(NonCancellable) {
-                    surface.post(notice)
+                    // Its thread may have been opened since the notices were built.
+                    if (notice.conversationId != openConversation()) surface.post(notice)
                     done += ids
                     record(done)
                 }

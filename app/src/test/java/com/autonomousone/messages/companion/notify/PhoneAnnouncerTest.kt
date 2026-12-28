@@ -116,10 +116,22 @@ class PhoneAnnouncerTest {
         var asked = 0
         val announcer = PhoneAnnouncer(
             CompanionBarrier(state), db, db::conversation, surface,
-            { if (asked++ == 0) null else "c1" }, { state.deviceId },
+            { if (asked++ < 2) null else "c1" }, { state.deviceId },
         )
         announcer.announce(listOf(message("a")))
         assertTrue(tray.isEmpty())
+    }
+
+    @Test
+    fun aThreadOpenedWhileEarlierNoticesWerePostedIsNotPostedButStillRecorded() = runBlocking {
+        val rows = listOf(message("a"), message("b", "c2"))
+        onPost = { open = "c2" }
+        announcer().announce(rows)
+        assertEquals(listOf("c1"), posted.map { it.conversationId })
+        open = null
+        onPost = {}
+        announcer().announce(rows)
+        assertEquals(1, posted.size)
     }
 
     @Test

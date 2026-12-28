@@ -20,12 +20,14 @@ class PhoneLinkHostTest {
     private val log = mutableListOf<String>()
     private var shows = true
     private var link: suspend () -> Unit = { awaitCancellation() }
+    private var whileShowing: () -> Unit = {}
 
     private fun TestScope.host() = PhoneLinkHost(
         status,
         CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
         show = {
             log += "show"
+            whileShowing()
             shows
         },
         stopSelf = { log += "stop $it" },
@@ -61,6 +63,18 @@ class PhoneLinkHostTest {
         assertEquals(listOf("show", "run", "show"), log)
         status.value = LinkStatus.UNLINKING
         assertEquals(listOf("show", "run", "show", "end", "stop 2"), log)
+    }
+
+    @Test
+    fun aLinkThatEndsWhileAStartIsBeingShownDoesNotStopThatStartEarly() = runTest {
+        val host = host()
+        host.onStart(1)
+        whileShowing = {
+            status.value = LinkStatus.UNLINKING
+            log += "shown"
+        }
+        host.onStart(2)
+        assertEquals(listOf("show", "run", "show", "end", "stop 1", "shown", "stop 2"), log)
     }
 
     @Test
