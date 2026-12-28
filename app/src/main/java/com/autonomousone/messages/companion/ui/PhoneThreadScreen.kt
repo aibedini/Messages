@@ -80,6 +80,7 @@ import com.autonomousone.messages.ui.components.ChatBubble
 import com.autonomousone.messages.ui.components.contentAwareTextStyle
 import com.autonomousone.messages.ui.conversation.DateSeparatorChip
 import com.autonomousone.messages.ui.design.MessagesSpacing
+import com.autonomousone.messages.utils.AppLockState
 import com.autonomousone.messages.utils.formatDateHeader
 import kotlinx.coroutines.launch
 
@@ -112,14 +113,15 @@ fun PhoneThreadScreen(navController: NavController, conversationId: String) {
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
     // While on screen it is not notified about, and what was is cancelled.
-    LifecycleResumeEffect(conversationId) {
-        OpenPhoneThread.shown(conversationId)
-        PhoneMessageNotifier(app).cancel(conversationId)
+    LifecycleResumeEffect(conversationId, AppLockState.locked) {
+        if (OpenPhoneThread.shown(conversationId, AppLockState.locked)) {
+            PhoneMessageNotifier(app).cancel(conversationId)
+        }
         onPauseOrDispose { OpenPhoneThread.hidden(conversationId) }
     }
     // Read only while someone is looking.
-    LifecycleResumeEffect(state.loaded, state.unread) {
-        if (state.loaded) viewModel.markRead()
+    LifecycleResumeEffect(state.loaded, state.unread, AppLockState.locked) {
+        if (state.loaded && !AppLockState.locked) viewModel.markRead()
         onPauseOrDispose {}
     }
     // A thread that closes by itself says why.

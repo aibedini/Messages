@@ -8,7 +8,10 @@ import com.autonomousone.messages.companion.send.OutboxWorker
 import com.autonomousone.messages.companion.send.PhoneLineSender
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -27,6 +30,13 @@ class PhoneLinkCoordinator(
     private val flush: suspend () -> Unit,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+
+    /** A run that outlives whoever asked for it. */
+    fun runInBackground(reason: String) {
+        scope.launch { run(reason) }
+    }
+
     /** Never throws but for cancellation: what failed is tried again by the next trigger. */
     suspend fun run(reason: String): Unit = withContext(dispatcher) {
         var passes = 0

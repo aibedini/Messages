@@ -964,4 +964,6 @@
     <string name="date_today">امروز</string>
     <string name="date_yesterday">دیروز</string>
     <string name="date_comma">،</string>
+    <string name="link_battery_late">تا وقتی سیستم مصرف باتری این برنامه را محدود کند، شاید پیام‌ها دیر برسند.</string>
+    <string name="link_battery_allow">اجازهٔ کار در پس‌زمینه</string>
 </resources>

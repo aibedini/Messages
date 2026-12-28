@@ -19,21 +19,19 @@ import com.autonomousone.messages.MainActivity
 import com.autonomousone.messages.R
 import com.autonomousone.messages.companion.CompanionState
 import com.autonomousone.messages.companion.CompanionUnlinker
-import com.autonomousone.messages.companion.LinkStatus
 import com.autonomousone.messages.companion.net.CompanionApi
 import com.autonomousone.messages.navigation.AppLaunchIntent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -43,46 +41,42 @@ import kotlinx.coroutines.withContext
  */
 class PhoneLinkService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var work: Job? = null
+    private val host by lazy {
+        PhoneLinkHost(
+            status = CompanionState.get(this).status,
+            scope = scope,
+            show = ::show,
+            stopSelf = { stopSelf(it) },
+            runLink = ::runLink,
+        )
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // First, also when about to stop: a started foreground service has to show itself.
-        if (!PhoneLinkStartPolicy.attempt(::showForeground) || !CompanionState.get(this).isLinked) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (work == null) work = scope.launch { follow() }
-        return START_STICKY
-    }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
+        if (host.onStart(startId)) START_STICKY else START_NOT_STICKY
 
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
     }
 
-    private suspend fun follow() {
-        val state = CompanionState.get(this)
-        scope.launch {
-            state.status.first { it != LinkStatus.LINKED }
-            stopSelf()
-        }
-        val news = Channel<Unit>(Channel.CONFLATED)
-        val coordinator = PhoneLinkCoordinator.get(this)
-        scope.launch { for (signal in news) coordinator.run("sse") }
-
+    private suspend fun runLink(): Unit = coroutineScope {
+        val state = CompanionState.get(this@PhoneLinkService)
         val deviceId = state.deviceId
         val origin = state.serverOrigin
-        if (deviceId == null || origin == null) return stopSelf()
+        if (deviceId == null || origin == null) return@coroutineScope
+        val news = Channel<Unit>(Channel.CONFLATED)
+        val coordinator = PhoneLinkCoordinator.get(this@PhoneLinkService)
+        val runs = launch { for (signal in news) coordinator.run("sse") }
         val api = CompanionApi(origin, state::token)
         SseClient(open = api::openSse, networkChanges = networkChanges(), elapsed = SystemClock::elapsedRealtime)
             .run { news.trySend(Unit) }
-        // Only a revocation ends the client. Unlinking stops this service, so it must not cancel it.
+        // Only a revocation ends the client. Unlinking cancels this, so it must not be cut short.
+        runs.cancel()
         withContext(NonCancellable) {
             runCatching { CompanionUnlinker.get(applicationContext).unlink(deviceId, notifyServer = false) }
         }
-        stopSelf()
     }
 
     private fun networkChanges(): Flow<Unit> = callbackFlow {
@@ -105,13 +99,13 @@ class PhoneLinkService : Service() {
         // Without the callback the backoff alone reconnects.
     }.catch { }
 
-    private fun showForeground() {
+    /** A started foreground service has to show itself, so the untyped form is tried too. */
+    private fun show(): Boolean {
         val notification = notification()
-        if (PhoneLinkStartPolicy.namesType(Build.VERSION.SDK_INT)) {
+        val typed = PhoneLinkStartPolicy.namesType(Build.VERSION.SDK_INT) && PhoneLinkStartPolicy.attempt {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
         }
+        return typed || PhoneLinkStartPolicy.attempt { startForeground(NOTIFICATION_ID, notification) }
     }
 
     /** Says what is running and opens the link screen. It offers no action that would stop the link. */

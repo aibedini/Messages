@@ -40,9 +40,12 @@ object PhoneLink {
         if (!started) DiagnosticLog.event("PHONE_LINK", "service start refused; the worker carries on")
     }
 
+    /**
+     * Cancels the worker. The service ends itself when it sees the link end: stopping it from here
+     * could overtake a pending start.
+     */
     fun stop(context: Context) {
         runCatching { WorkManager.getInstance(context).cancelUniqueWork(WORK) }
-        context.stopService(Intent(context, PhoneLinkService::class.java))
     }
 
     /** Follows the link for the life of the process. */

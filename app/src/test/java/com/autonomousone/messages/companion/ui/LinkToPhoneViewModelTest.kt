@@ -37,6 +37,7 @@ class LinkToPhoneViewModelTest {
         var unlinkCalls = 0
         var resumeCalls = 0
         val remembered = mutableListOf<String>()
+        var exempt = true
 
         /** One channel per collection of [pair]; [running] counts the ones not yet cancelled. */
         val pairings = mutableListOf<Pair<String, Channel<PairingStage>>>()
@@ -63,7 +64,7 @@ class LinkToPhoneViewModelTest {
             remembered += url
             server = url
         }
-        override suspend fun linkInfo() = LinkInfo("https://gmweb.example", 1_000L)
+        override suspend fun linkInfo() = LinkInfo("https://gmweb.example", 1_000L, batteryRestricted = !exempt)
 
         override suspend fun unlink() {
             unlinkCalls++
@@ -264,6 +265,17 @@ class LinkToPhoneViewModelTest {
         model.start()
         model.onLeft()
         assertTrue(actions.remembered.isEmpty())
+    }
+
+    @Test
+    fun aMissingBatteryExemptionIsShownUntilItIsGiven() {
+        actions.status.value = LinkStatus.LINKED
+        actions.exempt = false
+        val model = model()
+        assertEquals(LinkUiState.Linked("https://gmweb.example", 1_000L, batteryRestricted = true), showing(model))
+        actions.exempt = true
+        model.refresh()
+        assertEquals(LinkUiState.Linked("https://gmweb.example", 1_000L), showing(model))
     }
 
     @Test

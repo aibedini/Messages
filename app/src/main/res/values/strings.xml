@@ -971,4 +971,6 @@
     <string name="date_today">Today</string>
     <string name="date_yesterday">Yesterday</string>
     <string name="date_comma">,</string>
+    <string name="link_battery_late">Messages may arrive late while the system restricts this app\'s battery use.</string>
+    <string name="link_battery_allow">Allow background use</string>
 </resources>

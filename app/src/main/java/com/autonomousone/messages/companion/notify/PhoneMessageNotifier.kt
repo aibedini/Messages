@@ -18,6 +18,7 @@ import com.autonomousone.messages.R
 import com.autonomousone.messages.companion.CompanionBarrier
 import com.autonomousone.messages.companion.CompanionState
 import com.autonomousone.messages.companion.data.PhoneMirrorDatabase
+import com.autonomousone.messages.messaging.SpamFilterSettings
 import com.autonomousone.messages.navigation.AppLaunchIntent
 import com.autonomousone.messages.utils.QuietHoursPreferences
 
@@ -120,6 +121,7 @@ class PhoneMessageNotifier(context: Context) : PhoneNotificationSurface {
                 surface = PhoneMessageNotifier(app),
                 openConversation = { OpenPhoneThread.id },
                 deviceId = { CompanionState.get(app).takeIf { it.isLinked }?.deviceId },
+                spamPolicy = { SpamFilterSettings(app).policy() },
             )
         }
     }

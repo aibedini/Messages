@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /** What the link screen says about an existing link. Null where storage cannot be read. */
-data class LinkInfo(val server: String?, val since: Long?)
+data class LinkInfo(val server: String?, val since: Long?, val batteryRestricted: Boolean = false)
 
 /** What the screen needs from the rest of the app. Every suspend member is safe on the main thread. */
 interface LinkActions {
@@ -48,7 +48,13 @@ sealed interface LinkUiState {
 
     data class Working(val verifying: Boolean) : LinkUiState
     data class Code(val qrText: String, val code: String, val expiresAt: Long) : LinkUiState
-    data class Linked(val server: String?, val since: Long?, val unlinkFailed: Boolean = false) : LinkUiState
+    data class Linked(
+        val server: String?,
+        val since: Long?,
+        val unlinkFailed: Boolean = false,
+        /** Without the battery exemption, messages may arrive late. */
+        val batteryRestricted: Boolean = false,
+    ) : LinkUiState
     data class Unlinking(val failed: Boolean = false) : LinkUiState
 }
 
@@ -158,9 +164,13 @@ class LinkToPhoneViewModel(private val actions: LinkActions) : ViewModel() {
         mutable.value = LinkUiState.Setup()
     }
 
-    /** The blocker may have been removed on another screen. */
+    /** The blocker may have been removed on another screen, or the exemption given. */
     fun refresh() {
         val current = mutable.value
+        if (current is LinkUiState.Linked) {
+            viewModelScope.launch { showLinked(current.unlinkFailed) }
+            return
+        }
         if (current !is LinkUiState.Setup && current !is LinkUiState.Blocked) return
         viewModelScope.launch { showIdle((current as? LinkUiState.Setup)?.failure) }
     }
@@ -217,7 +227,7 @@ class LinkToPhoneViewModel(private val actions: LinkActions) : ViewModel() {
     private suspend fun showLinked(unlinkFailed: Boolean = false) {
         val info = actions.linkInfo()
         if (actions.status.value == LinkStatus.LINKED) {
-            mutable.value = LinkUiState.Linked(info.server, info.since, unlinkFailed)
+            mutable.value = LinkUiState.Linked(info.server, info.since, unlinkFailed, info.batteryRestricted)
         }
     }
 

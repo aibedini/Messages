@@ -9,6 +9,7 @@ import com.autonomousone.messages.companion.pairing.TabletPairing
 import com.autonomousone.messages.gateway.GatewayPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.autonomousone.messages.utils.BatteryExemption
 import org.json.JSONObject
 
 /** [LinkActions] over the real link, on IO wherever preferences or the Keystore are read. */
@@ -35,7 +36,7 @@ class AndroidLinkActions(context: Context) : LinkActions {
     override suspend fun linkInfo(): LinkInfo = io {
         val issuedAt = linkState.certificate
             ?.let { runCatching { JSONObject(it).optLong("issuedAt") }.getOrNull() }
-        LinkInfo(linkState.serverOrigin, issuedAt?.takeIf { it > 0 })
+        LinkInfo(linkState.serverOrigin, issuedAt?.takeIf { it > 0 }, !BatteryExemption.isGranted(app))
     }
 
     override suspend fun unlink() = io { CompanionUnlinker.get(app).unlink(linkState.deviceId) }

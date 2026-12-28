@@ -68,6 +68,7 @@ import com.autonomousone.messages.companion.LinkBlocker
 import com.autonomousone.messages.companion.pairing.PairingFailure
 import com.autonomousone.messages.navigation.Screen
 import com.autonomousone.messages.ui.screens.StepRow
+import com.autonomousone.messages.utils.BatteryExemption
 import com.autonomousone.messages.utils.formatDate
 import kotlinx.coroutines.delay
 
@@ -295,6 +296,15 @@ private fun Linked(state: LinkUiState.Linked, viewModel: LinkToPhoneViewModel) {
                 Labelled(R.string.link_since, formatDate(it, "d MMMM yyyy"), TextDirection.Content)
             }
         }
+    }
+    if (state.batteryRestricted) {
+        val context = LocalContext.current
+        Text(stringResource(R.string.link_battery_late), style = MaterialTheme.typography.bodyMedium)
+        FilledTonalButton(
+            // Some systems have no such screen; the line above still says what to expect.
+            onClick = { runCatching { context.startActivity(BatteryExemption.requestIntent(context)) } },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(stringResource(R.string.link_battery_allow)) }
     }
     if (state.unlinkFailed) {
         ErrorText(stringResource(R.string.link_unlink_failed))

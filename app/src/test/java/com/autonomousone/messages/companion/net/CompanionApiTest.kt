@@ -138,10 +138,23 @@ class CompanionApiTest {
         })
         val frames = withTimeout(10_000) { api.openSse().toList() }
         assertEquals(
-            listOf("heartbeat", "sync.available"),
+            listOf("stream.open", "heartbeat", "sync.available"),
             frames.dropLast(1).map { (it as ApiResult.Ok).value.getString("type") },
         )
         assertEquals(ApiResult.Revoked, frames.last())
+    }
+
+    @Test
+    fun sseSaysTheStreamIsOpenBeforeTheFirstFrame() = runBlocking {
+        val release = CountDownLatch(1)
+        reply = Reply(headers = eventStream, stream = { out ->
+            out.write(": connected\n\n".toByteArray())
+            out.flush()
+            release.await(20, TimeUnit.SECONDS)
+        })
+        val first = withTimeout(10_000) { api.openSse().first() }
+        release.countDown()
+        assertEquals("stream.open", (first as ApiResult.Ok).value.getString("type"))
     }
 
     @Test
@@ -158,9 +171,9 @@ class CompanionApiTest {
             },
         )
         val frames = withTimeout(10_000) { api.openSse().toList() }
-        assertEquals("sync.available", (frames.first() as ApiResult.Ok).value.getString("type"))
+        assertEquals("sync.available", (frames[1] as ApiResult.Ok).value.getString("type"))
         assertEquals(ApiResult.Revoked, frames.last())
-        assertEquals(2, frames.size)
+        assertEquals(3, frames.size)
     }
 
     @Test

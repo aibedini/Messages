@@ -117,7 +117,8 @@ class CompanionApi(
     suspend fun unlink() = execute { request(url("api/v1/linked-session"), true).delete() }
 
     /**
-     * One `Ok` per data frame, heartbeats included. Ends after [ApiResult.Revoked] or a failure, or
+     * One `Ok` of type [STREAM_OPEN] once the server has answered with the stream, then one per data
+     * frame, heartbeats included. Ends after [ApiResult.Revoked] or a failure, or
      * when the server closes the stream; reconnecting is the caller's job. Cancelling the collector
      * closes the connection.
      */
@@ -135,6 +136,7 @@ class CompanionApi(
                     } else if (body == null || body.contentType()?.subtype != "event-stream") {
                         send(ApiResult.Http(response.code, null, null))
                     } else {
+                        send(ApiResult.Ok(JSONObject().put("type", STREAM_OPEN)))
                         val source = body.source()
                         while (true) {
                             val line = source.readUtf8Line() ?: break
@@ -219,13 +221,15 @@ class CompanionApi(
 
     private fun jsonOrNull(text: String): JSONObject? = runCatching { JSONObject(text) }.getOrNull()
 
-    private companion object {
-        /** One connection pool and dispatcher for every instance. */
-        val sharedClient by lazy { OkHttpClient() }
+    companion object {
+        const val STREAM_OPEN = "stream.open"
 
-        val JSON = "application/json".toMediaType()
+        /** One connection pool and dispatcher for every instance. */
+        private val sharedClient by lazy { OkHttpClient() }
+
+        private val JSON = "application/json".toMediaType()
 
         /** The server sends a heartbeat every 20 s; three missed ones mean a dead connection. */
-        const val SSE_READ_TIMEOUT_S = 60L
+        private const val SSE_READ_TIMEOUT_S = 60L
     }
 }

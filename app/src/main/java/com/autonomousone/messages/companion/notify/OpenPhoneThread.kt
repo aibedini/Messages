@@ -5,8 +5,10 @@ object OpenPhoneThread {
     @Volatile var id: String? = null
         private set
 
-    fun shown(conversationId: String) {
-        id = conversationId
+    /** False, and nothing is recorded, while the app lock covers it. */
+    fun shown(conversationId: String, locked: Boolean): Boolean {
+        if (!locked) id = conversationId
+        return !locked
     }
 
     /** Only the one that is open: during a transition the next thread may already have taken over. */

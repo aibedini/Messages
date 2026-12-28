@@ -6,6 +6,9 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 /**
  * Optional app lock via device biometrics (fingerprint / face) with the
  * device credential (PIN/pattern) as fallback — exactly what
@@ -27,6 +30,14 @@ class AppLockPreferences(context: Context) {
     var isEnabled: Boolean
         get() = prefs.getBoolean(KEY_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_ENABLED, value).apply()
+}
+
+/**
+ * Whether the lock screen is up now. Screen state, so a lifecycle effect reads it before the screens
+ * under the lock are taken down, and runs again after unlocking.
+ */
+object AppLockState {
+    var locked by mutableStateOf(false)
 }
 
 /** True when this device has a usable biometric/credential authenticator. */

@@ -5,6 +5,12 @@ import com.autonomousone.messages.companion.data.MirrorConversation
 import com.autonomousone.messages.companion.data.MirrorMessage
 import com.autonomousone.messages.companion.data.MirrorMeta
 import com.autonomousone.messages.companion.data.MirrorSyncStore
+import com.autonomousone.messages.data.MessageCategory
+import com.autonomousone.messages.messaging.KnownContactLookup
+import com.autonomousone.messages.messaging.MessageClassifier
+import com.autonomousone.messages.messaging.SpamPolicy
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
 data class NoticeLine(val messageId: String, val body: String, val dateMs: Long)
@@ -34,8 +40,10 @@ fun phoneTargetAllowed(linked: Boolean, conversation: MirrorConversation?): Bool
 /**
  * Keeps one notification per conversation, built from the mirror.
  *
- * Each message is announced at most once: its id is recorded in the mirror before the notification
- * is posted. All of it runs inside the barrier, so nothing is posted after an unlink wiped.
+ * Every notice is built before any is posted, and each is posted and then recorded in the mirror
+ * without a chance to be cancelled between, so a message is neither lost nor, with what is still
+ * shown, announced again. All of it runs inside the barrier, so nothing is posted after an unlink
+ * wiped. What the app's classifier calls spam is not notified, as for SMS.
  */
 class PhoneAnnouncer(
     private val barrier: CompanionBarrier,
@@ -44,25 +52,39 @@ class PhoneAnnouncer(
     private val surface: PhoneNotificationSurface,
     private val openConversation: () -> String?,
     private val deviceId: () -> String?,
+    private val spamPolicy: () -> SpamPolicy = { SpamPolicy() },
 ) {
     suspend fun announce(arrivals: List<MirrorMessage>) {
         val device = deviceId() ?: return
         barrier.commit(device) {
             val record = announced()
             val known = record.toHashSet()
-            val fresh = arrivals.filter { it.messageId !in known }
-            if (fresh.isEmpty()) return@commit
-            val live = unread(record + fresh.map { it.messageId })
+            val shown = surface.shown()
+            // Posted by a run that ended before it could record it: the notification says so.
+            val covered = arrivals.groupBy { it.conversationId }
+                .filter { (id, rows) -> rows.maxBy { it.dateMs }.messageId in shown[id].orEmpty() }
+                .keys
+            val fresh = arrivals.filter { it.messageId !in known && it.conversationId !in covered }
+            val live = unread(record + arrivals.map { it.messageId })
+            val open = openConversation()
+            val notices = fresh.groupBy { it.conversationId }.filterKeys { it != open }.mapNotNull { (id, rows) ->
+                val row = conversation(id)
+                val visible = live.filter { it.conversationId == id && !isSpam(it, row) }
+                val ids = rows.mapTo(HashSet()) { it.messageId }
+                if (visible.none { it.messageId in ids }) null else notice(id, row, visible, alert = true) to ids
+            }
+            val posting = notices.flatMapTo(HashSet()) { it.second }
             // What was read or deleted no longer needs remembering.
-            val keep = live.takeLast(MAX_RECORD).map { it.messageId }
-            store.putMeta(MirrorMeta(ANNOUNCED, JSONArray(keep).toString()))
-            for (id in fresh.map { it.conversationId }.distinct()) {
-                if (id == openConversation()) continue
-                val rows = live.filter { it.conversationId == id }
-                if (rows.isEmpty()) continue
-                surface.post(notice(id, rows, alert = true))
+            val done = live.map { it.messageId }.filterTo(mutableListOf()) { it !in posting }
+            record(done)
+            for ((notice, ids) in notices) {
+                withContext(NonCancellable) {
+                    surface.post(notice)
+                    done += ids
+                    record(done)
+                }
                 // Opened while it was being posted.
-                if (id == openConversation()) surface.cancel(id)
+                if (notice.conversationId == openConversation()) surface.cancel(notice.conversationId)
             }
         }
     }
@@ -75,10 +97,12 @@ class PhoneAnnouncer(
         barrier.commit(device) {
             val live = unread(announced() + shown.values.flatten())
             for ((id, ids) in shown) {
-                val rows = live.filter { it.conversationId == id }
+                val row = conversation(id)
+                val rows = live.filter { it.conversationId == id && !isSpam(it, row) }
                 when {
                     rows.isEmpty() || id == openConversation() -> surface.cancel(id)
-                    rows.takeLast(MAX_LINES).map { it.messageId } != ids -> surface.post(notice(id, rows, alert = false))
+                    rows.takeLast(MAX_LINES).map { it.messageId } != ids ->
+                        surface.post(notice(id, row, rows, alert = false))
                 }
             }
         }
@@ -89,19 +113,30 @@ class PhoneAnnouncer(
         return (0 until array.length()).map(array::getString)
     }
 
+    private suspend fun record(ids: List<String>) =
+        store.putMeta(MirrorMeta(ANNOUNCED, JSONArray(ids.takeLast(MAX_RECORD)).toString()))
+
     /** Oldest first. */
     private suspend fun unread(ids: List<String>): List<MirrorMessage> =
         store.stillUnread(ids.distinct()).sortedBy { it.dateMs }
 
-    private suspend fun notice(id: String, rows: List<MirrorMessage>, alert: Boolean): PhoneNotice {
-        val row = conversation(id)
-        return PhoneNotice(
+    /** The phone's contact name stands for the contact book: someone in it is never spam. */
+    private fun isSpam(message: MirrorMessage, row: MirrorConversation?): Boolean {
+        val sender = row?.address?.takeIf { it.isNotBlank() } ?: message.address
+        val named = !message.contactName.isNullOrBlank() ||
+            (row != null && row.title.isNotBlank() && row.title != row.address)
+        return MessageClassifier(knownContacts = KnownContactLookup { named })
+            .classify(sender = sender, body = message.body, type = 1, spamPolicy = spamPolicy())
+            .category == MessageCategory.SPAM
+    }
+
+    private fun notice(id: String, row: MirrorConversation?, rows: List<MirrorMessage>, alert: Boolean) =
+        PhoneNotice(
             conversationId = id,
             title = row?.title?.ifBlank { row.address }.orEmpty(),
             lines = rows.takeLast(MAX_LINES).map { NoticeLine(it.messageId, it.body, it.dateMs) },
             alert = alert,
         )
-    }
 
     companion object {
         private const val ANNOUNCED = "notify.announced"

@@ -6,13 +6,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
-import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -29,6 +25,7 @@ import com.autonomousone.messages.diagnostics.DiagnosticsPreferences
 import com.autonomousone.messages.diagnostics.MainThreadStallWatchdog
 import com.autonomousone.messages.diagnostics.ProcessExitDiagnostics
 import com.autonomousone.messages.diagnostics.StallWatchdogGate
+import com.autonomousone.messages.utils.BatteryExemption
 import com.autonomousone.messages.utils.DiagnosticLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -361,12 +358,7 @@ class MessagesApp : Application() {
      * opens the platform's battery-unrestricted settings page.
      */
     private fun maybeWarnBatteryRestriction() {
-        val pm = getSystemService(PowerManager::class.java)
-        val whitelisted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            pm.isIgnoringBatteryOptimizations(packageName)
-        } else {
-            true
-        }
+        val whitelisted = BatteryExemption.isGranted(this)
         if (whitelisted) {
             Log.i("BatteryOptimization", "app_whitelisted=true")
             return
@@ -383,10 +375,7 @@ class MessagesApp : Application() {
                     NotificationChannel(channelId, "Background sync", NotificationManager.IMPORTANCE_HIGH)
                 )
             }
-            val settingsIntent = Intent(
-                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.parse("package:$packageName")
-            )
+            val settingsIntent = BatteryExemption.requestIntent(this)
             val pi = PendingIntent.getActivity(
                 this, 0, settingsIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
