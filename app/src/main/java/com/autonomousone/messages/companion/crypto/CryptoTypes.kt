@@ -7,6 +7,8 @@ data class SyncEvent(
     val sequence: Long, val eventId: String, val type: String, val aggregateId: String?,
     val messageId: String?, val ciphertext: String, val encoding: String, val schemaVersion: Int,
     val cryptoVersion: Int, val createdAt: Long, val revision: Long?, val sortKey: Long?,
+    /** The phone's outbox enqueue order; 0 when the server did not send it. */
+    val sourceOrder: Long = 0,
 )
 
 /** What pairing verified and stored about the phone; every key grant is checked against it. */
