@@ -15,6 +15,19 @@ class HeldGatewaySendTest {
         assertTrue(SmsCallHoldPolicy.mayRelease(fromGateway = false, linkedTablet = false))
     }
 
+    @Test fun aHeldSendRemembersWhereItCameFrom() {
+        val held = HeldSend(
+            rowId = 1, kind = HeldSend.Kind.HOLD, phone = "x", subscriptionIdOverride = null,
+            smscOverride = null, threadId = 0, assertedSimRef = null, oneShotOverride = false,
+            heldAt = 1, fromGateway = true,
+        )
+        assertTrue(HeldSend.fromJson(held.toJson())!!.fromGateway)
+        // Stored by an earlier build.
+        val old = held.copy(fromGateway = false).toJson()
+        assertFalse("fromGateway" in old)
+        assertFalse(HeldSend.fromJson(old)!!.fromGateway)
+    }
+
     /** The senders need the telephony stack, so their wiring is checked in the source. */
     @Test fun everyGatewayEntryPointMarksItsSendAndTheWorkerAsks() {
         fun source(path: String) = File("src/main/java/com/autonomousone/messages/$path").readText()
@@ -29,5 +42,9 @@ class HeldGatewaySendTest {
         assertTrue("fromGateway = true" in idempotent)
         val worker = source("sms/SmsCallHoldWorker.kt")
         assertTrue(worker.indexOf("SmsCallHoldPolicy.mayRelease(") in 0 until worker.indexOf("releaseHeld("))
+        assertTrue("send.fromGateway ||" in worker)
+        val sender = source("sms/SmsSender.kt")
+        assertTrue("fromGateway = send.fromGateway" in sender.substringAfter("fun releaseHeld("))
+        assertTrue("fromGateway = fromGateway" in sender.substringAfter("HeldSend(").substringBefore("recordSendState("))
     }
 }

@@ -212,7 +212,9 @@ data class HeldSend(
     val assertedSimRef: String?,
     val oneShotOverride: Boolean,
     val heldAt: Long,
-    val failureCode: String? = null
+    val failureCode: String? = null,
+    /** A gateway or web request, not this device's user. */
+    val fromGateway: Boolean = false
 ) {
     enum class Kind { HOLD, RETRY }
 
@@ -227,6 +229,7 @@ data class HeldSend(
         put("oneShot", oneShotOverride)
         put("heldAt", heldAt)
         failureCode?.let { put("code", it) }
+        if (fromGateway) put("fromGateway", true)
     }.toString()
 
     companion object {
@@ -242,7 +245,8 @@ data class HeldSend(
                 assertedSimRef = if (o.has("simRef")) o.getString("simRef") else null,
                 oneShotOverride = o.optBoolean("oneShot", false),
                 heldAt = o.getLong("heldAt"),
-                failureCode = if (o.has("code")) o.getString("code") else null
+                failureCode = if (o.has("code")) o.getString("code") else null,
+                fromGateway = o.optBoolean("fromGateway", false)
             )
         }.getOrNull()
     }
@@ -378,7 +382,9 @@ object SmsCallRetry {
             assertedSimRef = null,
             oneShotOverride = false,
             heldAt = System.currentTimeMillis(),
-            failureCode = code
+            failureCode = code,
+            // No HeldSend exists for a first attempt; the row's mark says where it came from.
+            fromGateway = store.isFromGateway(rowId)
         )
         queueOrTakeBack(put = { store.put(held) }, remove = { store.remove(rowId) }) {
             store.recordRetry(rowId)

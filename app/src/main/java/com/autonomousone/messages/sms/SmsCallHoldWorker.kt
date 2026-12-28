@@ -47,7 +47,8 @@ class SmsCallHoldWorker(context: Context, params: WorkerParameters) : CoroutineW
                     // user can resend, never a silent duplicate.
                     store.remove(send.rowId)
                     val linkedTablet = CompanionState.get(applicationContext).isCompanion
-                    if (!SmsCallHoldPolicy.mayRelease(store.isFromGateway(send.rowId), linkedTablet)) {
+                    val fromGateway = send.fromGateway || store.isFromGateway(send.rowId)
+                    if (!SmsCallHoldPolicy.mayRelease(fromGateway, linkedTablet)) {
                         SmsCallRetry.giveUp(applicationContext, send)
                         continue
                     }

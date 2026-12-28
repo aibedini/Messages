@@ -150,7 +150,6 @@ class SmsSender(
         fromGateway: Boolean = false,
     ): SendOutcome {
         val sentId = persistToSent(phone, text)
-        if (fromGateway) SmsCallHoldStore(context).markFromGateway(sentId)
         // Bind carrier callbacks to the durable GMweb task before the radio can
         // answer. Only request identity is stored; never the SMS body/number.
         if (gatewayRequestId != null && !GatewayDeliveryReports.remember(context, sentId, gatewayRequestId)) {
@@ -181,6 +180,7 @@ class SmsSender(
             threadId = threadId,
             assertedSimRef = assertedSimRef,
             oneShotOverride = oneShotOverride,
+            fromGateway = fromGateway,
             onHeld = { held = true }
         )
         return when {
@@ -721,6 +721,7 @@ class SmsSender(
         assertedSimRef: String? = null,
         oneShotOverride: Boolean = false,
         callHoldAllowed: Boolean = true,
+        fromGateway: Boolean = false,
         /** Invoked when the message was queued behind a voice call instead of being submitted. */
         onHeld: () -> Unit = {},
     ): Boolean {
@@ -730,6 +731,8 @@ class SmsSender(
         // must refuse the send rather than quietly leaving on the platform default. The rule lives in
         // SendSimPreferencePolicy (pure and exhaustively tested); this is the wiring that feeds it real
         // device state and obeys the verdict.
+        // Every dispatch renews the mark, which a refusal after the call reads.
+        if (fromGateway) SmsCallHoldStore(context).markFromGateway(sentId)
         var requestedSimId: Int? = null
         when (val choice = chooseSim(threadId, subscriptionIdOverride, assertedSimRef, oneShotOverride)) {
             is SimChoice.Blocked ->
@@ -837,6 +840,7 @@ class SmsSender(
                             threadId = threadId,
                             assertedSimRef = assertedSimRef,
                             oneShotOverride = true,
+                            fromGateway = fromGateway,
                             heldAt = System.currentTimeMillis()
                         )
                     )
@@ -1000,7 +1004,8 @@ class SmsSender(
             threadId = send.threadId.takeIf { it > 0L } ?: row.threadId,
             assertedSimRef = send.assertedSimRef,
             oneShotOverride = send.oneShotOverride,
-            callHoldAllowed = !ignoreCall
+            callHoldAllowed = !ignoreCall,
+            fromGateway = send.fromGateway || SmsCallHoldStore(context).isFromGateway(send.rowId)
         )
     }
 
