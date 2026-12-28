@@ -88,8 +88,9 @@ private fun lineLabel(target: LineTarget): String = when (target) {
 @Composable
 private fun simName(line: PhoneLine): String = listOf(
     stringResource(R.string.sim_slot_fmt, line.slotIndex + 1),
-    // A phone that calls the SIM by its slot adds nothing to the slot's own name.
-    line.displayName.ifBlank { line.carrierName }.takeUnless { isSlotName(it, line.slotIndex) }.orEmpty(),
+    // A phone that calls the SIM by its slot adds nothing to the slot's own name; its carrier may.
+    listOf(line.displayName, line.carrierName)
+        .firstOrNull { it.isNotBlank() && !isSlotName(it, line.slotIndex) }.orEmpty(),
 ).filter { it.isNotBlank() }.joinToString(" · ")
 
 private fun disabledReason(reason: LineDisabled): Int = when (reason) {
