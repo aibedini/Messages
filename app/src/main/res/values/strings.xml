@@ -904,7 +904,10 @@
     <string name="phone_unknown_sender">Unknown sender</string>
     <string name="phone_unread">Unread</string>
     <string name="phone_locked">Not readable on this tablet. Your phone may not have allowed these messages.</string>
-    <string name="phone_locked_many">%1$d messages not readable on this tablet. Your phone may not have allowed them.</string>
+    <plurals name="phone_locked_many">
+        <item quantity="one">%1$d message not readable on this tablet. Your phone may not have allowed it.</item>
+        <item quantity="other">%1$d messages not readable on this tablet. Your phone may not have allowed them.</item>
+    </plurals>
     <string name="phone_empty_title">No messages from your phone</string>
     <string name="phone_empty_body">Messages your phone lets this tablet see appear here.</string>
     <string name="phone_first_sync">Getting your phone\'s messages…</string>

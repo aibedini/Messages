@@ -1,6 +1,7 @@
 package com.autonomousone.messages.companion.ui
 
 import android.content.Context
+import androidx.core.content.edit
 import com.autonomousone.messages.companion.CompanionGate
 import com.autonomousone.messages.companion.CompanionState
 import com.autonomousone.messages.companion.CompanionUnlinker
@@ -29,7 +30,7 @@ class AndroidLinkActions(context: Context) : LinkActions {
             ?: GatewayPreferences(app).gmwebServerOrigin
     }
 
-    override fun rememberServer(url: String) = screenPrefs().edit().putString(SERVER, url).apply()
+    override fun rememberServer(url: String) = screenPrefs().edit { putString(SERVER, url) }
 
     private fun screenPrefs() = app.getSharedPreferences("link_screen", Context.MODE_PRIVATE)
 

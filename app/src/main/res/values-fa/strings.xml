@@ -897,7 +897,10 @@
     <string name="phone_unknown_sender">فرستندهٔ ناشناس</string>
     <string name="phone_unread">خوانده‌نشده</string>
     <string name="phone_locked">این پیام در این تبلت خواندنی نیست. شاید گوشی اجازهٔ دیدنش را نداده باشد.</string>
-    <string name="phone_locked_many">%1$d پیام در این تبلت خواندنی نیست. شاید گوشی اجازهٔ دیدنشان را نداده باشد.</string>
+    <plurals name="phone_locked_many">
+        <item quantity="one">%1$d پیام در این تبلت خواندنی نیست. شاید گوشی اجازهٔ دیدنش را نداده باشد.</item>
+        <item quantity="other">%1$d پیام در این تبلت خواندنی نیست. شاید گوشی اجازهٔ دیدنشان را نداده باشد.</item>
+    </plurals>
     <string name="phone_empty_title">پیامی از گوشی نیست</string>
     <string name="phone_empty_body">پیام‌هایی که گوشی اجازهٔ دیدنشان را به این تبلت داده است، اینجا می‌آیند.</string>
     <string name="phone_first_sync">در حال گرفتن پیام‌های گوشی…</string>

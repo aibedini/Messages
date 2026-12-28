@@ -42,8 +42,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -205,7 +206,8 @@ private fun Rows(
     val unknown = stringResource(R.string.phone_unknown_sender)
     val unreadText = stringResource(R.string.phone_unread)
     // On a wide screen the rows share the edges of the search box and the banner.
-    val side = if (LocalConfiguration.current.screenWidthDp.dp > PHONE_CONTENT_MAX_WIDTH) 20.dp else 0.dp
+    val width = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val side = if (width > PHONE_CONTENT_MAX_WIDTH) 20.dp else 0.dp
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(horizontal = side)) {
         items(rows, key = { it.conversationId }) { row ->
             val title = isolateNumber(row.title.ifBlank { unknown })

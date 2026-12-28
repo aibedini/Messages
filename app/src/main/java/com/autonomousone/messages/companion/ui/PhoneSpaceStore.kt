@@ -2,6 +2,7 @@ package com.autonomousone.messages.companion.ui
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,7 +15,7 @@ class PhoneSpaceStore private constructor(private val prefs: SharedPreferences) 
 
     fun select(space: Space) {
         mutable.value = space
-        prefs.edit().putString(KEY, space.name).apply()
+        prefs.edit { putString(KEY, space.name) }
     }
 
     companion object {

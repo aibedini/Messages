@@ -1,5 +1,6 @@
 package com.autonomousone.messages.data
 
+import androidx.core.content.edit
 import com.autonomousone.messages.gateway.GatewayPreferences
 import com.autonomousone.messages.companion.CompanionState
 import android.content.Context
@@ -1577,14 +1578,14 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
         val state = appContext.getSharedPreferences("sim_pin_republish", Context.MODE_PRIVATE)
         val republisher = SimPinRepublisher(
             cursor = { state.getLong("after", 0L) },
-            saveCursor = { state.edit().putLong("after", it).apply() },
+            saveCursor = { state.edit { putLong("after", it) } },
             owed = {
                 state.getStringSet("owed", emptySet()).orEmpty().associate {
                     it.substringBefore(':').toLong() to it.substringAfter(':').toInt()
                 }
             },
             saveOwed = { owed ->
-                state.edit().putStringSet("owed", owed.map { "${it.key}:${it.value}" }.toSet()).apply()
+                state.edit { putStringSet("owed", owed.map { "${it.key}:${it.value}" }.toSet()) }
             },
             page = { after, limit ->
                 db.conversationPreferenceDao().pinnedSimsAfter(after, limit).map { it.threadId }

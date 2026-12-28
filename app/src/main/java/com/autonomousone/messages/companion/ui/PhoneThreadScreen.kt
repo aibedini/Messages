@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -342,7 +343,7 @@ fun LockedMessagesRow(count: Int) {
         )
         Spacer(Modifier.width(6.dp))
         Text(
-            if (count > 1) stringResource(R.string.phone_locked_many, count)
+            if (count > 1) pluralStringResource(R.plurals.phone_locked_many, count, count)
             else stringResource(R.string.phone_locked),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

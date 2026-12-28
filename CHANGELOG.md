@@ -8,6 +8,38 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 ---
 
+## v3.12.0 — 2026-12-28
+
+### 📱 Link a tablet to your phone
+
+- **Your phone's messages on a tablet.** Link a tablet from **Settings → Link to phone** by
+  scanning its code on the phone. Its **Phone** tab shows the phone's conversations; the tablet's
+  own SMS stay apart.
+- **Send from either SIM of the phone**, or move a reply to the tablet's own line.
+- **Notifications for phone messages**, also with the app closed and after a restart.
+- **You choose what the tablet may read**: history, contacts, one-time codes and bank messages are
+  granted on the phone when you approve.
+- Needs GMweb server 0.22.0 and this version on both devices. Text only, and without Firebase push,
+  so messages can arrive late while the tablet sleeps. See `docs/tablet-link.md`.
+
+---
+
+### 🎯 A chosen SIM stays chosen
+
+- **A send that names a SIM is never moved to the default line.** If that SIM cannot be found, the
+  message is not sent.
+- **The SIM you chose for a conversation now reaches linked devices**, including choices made
+  before this update.
+
+---
+
+### 🛠️ Uploads and calls
+
+- **Large contact books upload again**, split into parts the server accepts.
+- **A message held back by a call is no longer marked as failed** while it waits to be sent again.
+
+---
+
 ## v3.11.33 — 2026-12-27
 
 ### 🔑 A saved device key is used right away

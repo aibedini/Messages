@@ -10,11 +10,11 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
-import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
+import androidx.core.net.toUri
 import com.autonomousone.messages.MainActivity
 import com.autonomousone.messages.R
 import com.autonomousone.messages.companion.CompanionState
@@ -102,9 +102,11 @@ class PhoneLinkService : Service() {
     /** A started foreground service has to show itself, so the untyped form is tried too. */
     private fun show(): Boolean {
         val notification = notification()
-        val typed = PhoneLinkStartPolicy.namesType(Build.VERSION.SDK_INT) && PhoneLinkStartPolicy.attempt {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
-        }
+        // The SDK check beside the policy's is for lint, which cannot see into it.
+        val typed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            PhoneLinkStartPolicy.namesType(Build.VERSION.SDK_INT) && PhoneLinkStartPolicy.attempt {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
+            }
         return typed || PhoneLinkStartPolicy.attempt { startForeground(NOTIFICATION_ID, notification) }
     }
 
@@ -119,7 +121,7 @@ class PhoneLinkService : Service() {
             0,
             Intent(this, MainActivity::class.java).apply {
                 action = AppLaunchIntent.ACTION_OPEN_PHONE_LINK
-                data = Uri.parse("messages://phone-link")
+                data = "messages://phone-link".toUri()
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP
             },

@@ -13,6 +13,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import com.autonomousone.messages.MainActivity
 import com.autonomousone.messages.R
 import com.autonomousone.messages.companion.CompanionBarrier
@@ -97,7 +98,7 @@ class PhoneMessageNotifier(context: Context) : PhoneNotificationSurface {
         conversationId.hashCode(),
         Intent(context, MainActivity::class.java).apply {
             action = AppLaunchIntent.ACTION_OPEN_PHONE_CONVERSATION
-            data = Uri.parse("messages://phone/${Uri.encode(conversationId)}")
+            data = "messages://phone/${Uri.encode(conversationId)}".toUri()
             putExtra(AppLaunchIntent.EXTRA_PHONE_CONVERSATION_ID, conversationId)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP
