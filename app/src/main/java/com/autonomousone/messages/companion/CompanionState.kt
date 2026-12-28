@@ -85,6 +85,17 @@ class CompanionState(private val rows: LinkRows, private val onStatus: (LinkStat
         publish(LinkStatus.LINKED)
     }
 
+    /** What the phone has since allowed. Nothing else of the link changes, and only a live one does. */
+    @Synchronized
+    fun updateCapabilities(deviceId: String, capabilities: Set<String>) {
+        if (mutable.value != LinkStatus.LINKED) return
+        val current = record()?.takeIf { it.pinned.deviceId == deviceId } ?: return
+        if (current.capabilities == capabilities) return
+        val updated = current.copy(capabilities = capabilities)
+        rows.save(encode(updated))
+        cached = updated
+    }
+
     /** Saved before anything is told or wiped, so a process death cannot bring the link back. */
     @Synchronized
     fun markUnlinking() {

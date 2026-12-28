@@ -484,6 +484,12 @@ class PhoneViewModelsTest {
         runCurrent()
         assertEquals(SendRejection.SEND_NOT_ALLOWED, model.state.value.block)
         assertTrue(source.sent.isEmpty())
+
+        // Allowed again on the phone, which the next sync learns.
+        source.granted = true
+        source.sync.value = SyncUiState(lastSyncedAt = 1)
+        runCurrent()
+        assertNull(model.state.value.block)
     }
 
     @Test

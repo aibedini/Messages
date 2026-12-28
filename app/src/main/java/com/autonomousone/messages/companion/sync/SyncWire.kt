@@ -25,6 +25,7 @@ interface SyncApi {
     suspend fun keyGrants(after: Long, limit: Int): ApiResult<JSONObject>
     suspend fun contactsEvents(beforeSequence: Long?, limit: Int): ApiResult<JSONObject>
     suspend fun ack(cursor: Long, replicaGeneration: String, snapshotVersion: Long): ApiResult<JSONObject>
+    suspend fun trustStatements(after: Long): ApiResult<JSONObject>
 }
 
 class CompanionSyncApi(private val api: CompanionApi) : SyncApi {
@@ -36,6 +37,7 @@ class CompanionSyncApi(private val api: CompanionApi) : SyncApi {
     override suspend fun contactsEvents(beforeSequence: Long?, limit: Int) = api.contactsEvents(beforeSequence, limit)
     override suspend fun ack(cursor: Long, replicaGeneration: String, snapshotVersion: Long) =
         api.ack(cursor, replicaGeneration, snapshotVersion)
+    override suspend fun trustStatements(after: Long) = api.trustStatements(after)
 }
 
 /** Why a sync stopped. Deliberately no text: nothing of the phone's can end up in it. */
@@ -55,6 +57,8 @@ internal class SyncFailure(
     val error: SyncError,
     val retryAfterMs: Long? = null,
     val rateLimited: Boolean = false,
+    /** The server refused: what this tablet may do has probably changed. */
+    val forbidden: Boolean = false,
 ) : Exception(error.name)
 
 internal class SyncRevoked : Exception()
@@ -65,7 +69,9 @@ internal fun ApiResult<JSONObject>.value(): JSONObject = when (this) {
     is ApiResult.Ok -> value
     ApiResult.Revoked -> throw SyncRevoked()
     ApiResult.SnapshotRequired -> throw SnapshotNeeded()
-    is ApiResult.Http -> throw SyncFailure(SyncError.SERVER, retryAfterMs, rateLimited = status == 429)
+    is ApiResult.Http -> throw SyncFailure(
+        SyncError.SERVER, retryAfterMs, rateLimited = status == 429, forbidden = status == 403,
+    )
     is ApiResult.Network -> throw SyncFailure(SyncError.NETWORK)
 }
 

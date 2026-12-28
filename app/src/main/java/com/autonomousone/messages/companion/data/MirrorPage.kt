@@ -124,11 +124,13 @@ object MirrorPage {
         events: List<MirrorEvent>,
         meta: Map<String, String>,
         notifyAfter: Long? = null,
+        /** The phone book was just emptied, so every title is worked out again. */
+        contactsReset: Boolean = false,
     ): List<String> {
         val rows = PageCache(store)
         val candidates = mutableListOf<String>()
         val arrived = mutableListOf<String>()
-        var contactsChanged = false
+        var contactsChanged = contactsReset
         for ((event, payload) in events) {
             val type = event.type
             if (type in MirrorProjector.MESSAGE_TYPES) {

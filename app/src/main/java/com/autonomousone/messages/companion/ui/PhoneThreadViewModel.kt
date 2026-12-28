@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
@@ -133,6 +134,13 @@ class PhoneThreadViewModel(
     init {
         viewModelScope.launch { compose.state.collect { draft = it.draft } }
         viewModelScope.launch { compose.routes.collect { openRoute = it } }
+        // A sync may have learned that the phone changed what this tablet may do.
+        viewModelScope.launch {
+            source.sync.map { it.lastSyncedAt }.distinctUntilChanged().collect {
+                val canSend = source.canSend()
+                choices.update { it.copy(canSend = canSend) }
+            }
+        }
     }
 
     val state: StateFlow<PhoneThreadState> = combine(

@@ -45,7 +45,7 @@ internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore, Outbox
                 update(DELETE_CONTACT_ORDER_SQL)
                 deleteMeta(MirrorPage.CONTACTS_FLOOR)
             }
-            MirrorPage.write(this, events, meta, notifyAfter)
+            MirrorPage.write(this, events, meta, notifyAfter, contactsReset = resetContacts)
         }
     }
 

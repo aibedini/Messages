@@ -39,6 +39,8 @@ class PhoneMirrorSyncTest {
     private val revoked = mutableListOf<String>()
     private var pin = phone.tablet.pinned()
 
+    /** What the tablet has stored as its access, once a statement changed it. */
+    private var granted: Set<String>? = null
     private var keystoreDown = false
     private var unwraps = 0
     private var finishedUnlinks = 0
@@ -65,11 +67,13 @@ class PhoneMirrorSyncTest {
             SyncSession(
                 linkedId, server,
                 GrantOpener(CryptoFixtures.DEVICE, scalar, CryptoFixtures.point(encryption), pin), scalar,
-                readsContacts = true,
+                readsContacts = granted?.contains("CONTACTS_READ") ?: true,
+                pinned = pin,
             )
         },
         onRevoked = { revoke(it) },
         finishUnlink = { finishUnlink() },
+        saveAccess = { _, capabilities -> granted = capabilities },
         clock = { clock },
         elapsed = { elapsed },
         keyTimeoutMs = 200,
@@ -913,6 +917,82 @@ class PhoneMirrorSyncTest {
         db.failMetaDelete = true
         assertTrue(runCatching { runBlocking { sync.confirmNotified(listOf("m1")) } }.isFailure)
         assertEquals(1, sync.reportedCount)
+    }
+
+    private fun statementReads() = server.calls.count { it.startsWith("statements") }
+
+    @Test fun theAccessIsReadAtMostEveryFewMinutesAndAfterARefusalOrAResume() {
+        bootstrapped()
+        server.calls.clear()
+        run()
+        assertEquals(0, statementReads())
+        elapsed += 5 * 60_000
+        run()
+        assertEquals(1, statementReads())
+        runBlocking { sync.sync("resume") }
+        assertEquals(2, statementReads())
+        server.intercept = { if (it.startsWith("sync")) ApiResult.Http(403, "capability_denied", null) else null }
+        run()
+        server.intercept = { null }
+        run()
+        assertEquals(3, statementReads())
+    }
+
+    @Test fun contactsTakenAwayAreDeletedAndNothingOfThemIsStoredAfterwards() {
+        server.keyring += phone.contactsGrant()
+        server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "s1", 0, 1, "989121234567" to "Sara")
+        server.baseline = phone.sequence
+        server.row(phone.message("m1", LINKED_AT))
+        bootstrapped()
+        assertTrue(db.count("mirror_contacts") > 0)
+
+        server.statements += phone.accessChange(8, "READ_MESSAGES")
+        server.events += phone.contacts("CONTACTS_CHANGED", "d1", 0, 1, "2222222" to "New")
+        // One that cannot be opened either.
+        server.events += phone.contacts("CONTACTS_CHANGED", "d2", 0, 1, "3333333" to "Locked").copy(
+            cryptoVersion = 2, ciphertext = FakePhone().contacts("CONTACTS_CHANGED", "x", 0, 1).ciphertext,
+        )
+        elapsed += 5 * 60_000
+        server.calls.clear()
+        run()
+
+        assertEquals(setOf("READ_MESSAGES"), granted)
+        assertEquals(0, db.count("mirror_contacts"))
+        assertEquals("+989121234567", conversation()!!.title)
+        assertTrue(server.calls.none { it.startsWith("contacts") })
+        assertEquals(0, runBlocking { db.lockedMeta("locked:", 100) }.size)
+    }
+
+    @Test fun contactsGivenAreLoaded() {
+        granted = setOf("READ_MESSAGES")
+        server.keyring += phone.contactsGrant()
+        server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "s1", 0, 1, "1111111" to "First")
+        server.baseline = phone.sequence
+        bootstrapped()
+        assertEquals(0, db.count("mirror_contacts"))
+
+        server.statements += phone.accessChange(8, "READ_MESSAGES", "CONTACTS_READ")
+        elapsed += 5 * 60_000
+        assertTrue(run().caughtUp)
+        assertEquals("First", name("1111111"))
+    }
+
+    @Test fun onlyAStatementThePhoneSignedForThisTabletAfterItsLinkCounts() {
+        bootstrapped()
+        val forged = phone.accessChange(9, "READ_MESSAGES")
+        forged.getJSONObject("payload").put("capabilities", org.json.JSONArray().put("READ_MESSAGES").put("READ_OTP"))
+        server.statements += forged
+        server.statements += FakePhone().accessChange(10, "READ_MESSAGES")
+        server.statements += phone.accessChange(11, "READ_MESSAGES", device = "tablet-other")
+        server.statements += phone.accessChange(7, "READ_MESSAGES")
+        elapsed += 5 * 60_000
+        run()
+        assertNull(granted)
+
+        server.statements += phone.accessChange(12, "READ_MESSAGES", "SEND_MESSAGES", "MANAGE_DEVICES")
+        elapsed += 5 * 60_000
+        run()
+        assertEquals("never more than a tablet may hold", setOf("READ_MESSAGES", "SEND_MESSAGES"), granted)
     }
 
     @Test fun arrivalsAreReportedBeforeThePhoneBookIsLoaded() {

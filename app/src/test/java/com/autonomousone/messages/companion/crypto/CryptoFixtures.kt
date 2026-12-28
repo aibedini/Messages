@@ -44,6 +44,12 @@ internal object CryptoFixtures {
         private fun wrapped(raw: ByteArray, info: ByteArray) =
             MessageCrypto.b64(MessageCrypto.wrapForDevice(point(encryption), raw, info))
 
+        fun signStatement(statement: JSONObject): String = sign(
+            root,
+            com.autonomousone.messages.security.PrimaryTrustRoot.canonicalTrustStatement(statement)
+                .toByteArray(Charsets.UTF_8),
+        )
+
         fun keyring(
             raw: ByteArray,
             keyId: String = "key-1",

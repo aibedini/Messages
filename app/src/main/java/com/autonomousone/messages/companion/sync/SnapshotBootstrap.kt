@@ -3,6 +3,7 @@ package com.autonomousone.messages.companion.sync
 import com.autonomousone.messages.companion.crypto.ContentKeyLookup
 import com.autonomousone.messages.companion.crypto.SyncEvent
 import com.autonomousone.messages.companion.crypto.envelopeEventId
+import com.autonomousone.messages.companion.data.MirrorEvent
 import org.json.JSONObject
 import java.util.Base64
 
@@ -16,6 +17,8 @@ internal class SnapshotBootstrap(
     private val keys: ContentKeyLookup,
     /** Asked while rows come in locked, for keys the phone granted after the load began. */
     private val refreshKeys: suspend () -> Unit,
+    /** What of a page is stored, for what this tablet may read. */
+    private val kept: (List<MirrorEvent>) -> List<MirrorEvent>,
     private val onProgress: (rows: Long) -> Unit,
 ) {
     suspend fun run() {
@@ -69,8 +72,9 @@ internal class SnapshotBootstrap(
                 refreshKeys()
                 decoded = SyncWire.decrypt(keys, events)
             }
+            val stored = kept(decoded)
             mirror.write {
-                if (first) replaceWithSnapshot(decoded, meta) else applyPage(decoded, meta, null)
+                if (first) replaceWithSnapshot(stored, meta) else applyPage(stored, meta, null)
             }
             onProgress(previous + rows.size)
             if (next == null) return

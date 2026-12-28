@@ -14,6 +14,7 @@ import com.autonomousone.messages.companion.data.OutboxStore
 import com.autonomousone.messages.companion.data.PhoneMirrorDatabase
 import com.autonomousone.messages.companion.net.ApiResult
 import com.autonomousone.messages.companion.net.CompanionApi
+import com.autonomousone.messages.companion.sync.PhoneMirrorSync
 import com.autonomousone.messages.sync.SenderIdentity
 import com.autonomousone.messages.sync.SenderKind
 import kotlinx.coroutines.CancellationException
@@ -61,10 +62,14 @@ class PhoneLineSender(
     private val onQueued: () -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
+    /** The server refused with 403: what this tablet may do has probably changed. */
+    private val onForbidden: () -> Unit = {},
 ) {
     private val flushing = Mutex()
     /** The end of the server's last 429 window. */
     private var blockedUntil = 0L
+    /** The link [blockedUntil] belongs to: a new one is not held by the old one's limit. */
+    private var blockedFor: String? = null
 
     private class Revoked : Exception()
 
@@ -205,7 +210,10 @@ class PhoneLineSender(
         val done = try {
             flushing.withLock {
                 withContext(Dispatchers.IO) {
-                    val session = openSession() ?: return@withContext true
+                    val session = openSession() ?: run {
+                        blockedFor = null
+                        return@withContext true
+                    }
                     barrier.cancellable {
                         try {
                             drain(session)
@@ -233,6 +241,10 @@ class PhoneLineSender(
     )
 
     private suspend fun drain(session: SendSession): Boolean {
+        if (blockedFor != session.deviceId) {
+            blockedFor = session.deviceId
+            blockedUntil = 0
+        }
         val pass = Pass(posting = clock() >= blockedUntil)
         val rows = store.allOutbox()
         for (row in rows) {
@@ -300,6 +312,7 @@ class PhoneLineSender(
             }
             ApiResult.Revoked -> throw Revoked()
             is ApiResult.Http -> if (isRefusal(result)) {
+                if (result.status == 403) onForbidden()
                 // A refusal says nothing about an earlier attempt whose reply was lost.
                 val unsure = mayExist || result.code?.startsWith("idempotency") == true
                 update(session, posting) {
@@ -323,6 +336,7 @@ class PhoneLineSender(
             ApiResult.Revoked -> throw Revoked()
             is ApiResult.Http -> {
                 if (isRefusal(result)) {
+                    if (result.status == 403) onForbidden()
                     fail(session, row, result.code ?: "COMMAND_KEY_UNAVAILABLE")
                     return null
                 }
@@ -523,6 +537,7 @@ class PhoneLineSender(
                     openSession = { open(CompanionState.get(app)) },
                     onRevoked = { CompanionUnlinker.get(app).unlink(it, notifyServer = false) },
                     onQueued = { OutboxWorker.enqueue(app) },
+                    onForbidden = { PhoneMirrorSync.get(app).accessStale() },
                 ).also { instance = it }
             }
         }

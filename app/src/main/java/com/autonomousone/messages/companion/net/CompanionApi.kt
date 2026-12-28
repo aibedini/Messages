@@ -91,6 +91,9 @@ class CompanionApi(
     suspend fun keyGrants(after: Long, limit: Int = 1000) =
         get("api/v1/linked-device/key-grants", "after" to "$after", "limit" to "$limit")
 
+    /** The phone's signed trust statements after a trust sequence. */
+    suspend fun trustStatements(after: Long) = get("api/v1/trust/statements", "after" to "$after")
+
     suspend fun contactsEvents(beforeSequence: Long? = null, limit: Int = 50) = get(
         "api/v1/linked-device/contacts/events", "limit" to "$limit",
         "beforeSequence" to beforeSequence?.toString(),

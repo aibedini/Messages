@@ -6,10 +6,13 @@ import com.autonomousone.messages.companion.CompanionBarrier
 import com.autonomousone.messages.companion.CompanionState
 import com.autonomousone.messages.companion.CompanionUnlinker
 import com.autonomousone.messages.companion.LinkEndedException
+import com.autonomousone.messages.companion.crypto.AccessStatements
 import com.autonomousone.messages.companion.crypto.AndroidCompanionKeys
 import com.autonomousone.messages.companion.crypto.CompanionKeys
 import com.autonomousone.messages.companion.crypto.GrantOpener
+import com.autonomousone.messages.companion.crypto.PinnedPrimary
 import com.autonomousone.messages.companion.crypto.SyncEvent
+import com.autonomousone.messages.companion.data.MirrorEvent
 import com.autonomousone.messages.companion.data.MirrorKeyStore
 import com.autonomousone.messages.companion.data.MirrorMessage
 import com.autonomousone.messages.companion.data.MirrorMeta
@@ -31,6 +34,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -72,11 +76,12 @@ class SyncSession(
     private val privateKey: ByteArray,
     /** Whether the phone granted this tablet its contacts. */
     val readsContacts: Boolean,
+    val pinned: PinnedPrimary,
 ) {
     fun close() = privateKey.fill(0)
 
     companion object {
-        private const val CONTACTS_READ = "CONTACTS_READ"
+        const val CONTACTS_READ = "CONTACTS_READ"
 
         /** Null unless linked. Blocking: reads the Keystore. */
         fun open(state: CompanionState, keys: CompanionKeys): SyncSession? {
@@ -90,6 +95,7 @@ class SyncSession(
             return SyncSession(
                 pinned.deviceId, CompanionSyncApi(CompanionApi(origin, state::token)), opener, privateKey,
                 readsContacts = CONTACTS_READ in state.capabilities,
+                pinned = pinned,
             )
         }
     }
@@ -120,6 +126,8 @@ class PhoneMirrorSync(
     private val onRevoked: suspend (deviceId: String) -> Unit,
     /** Finishes an unlink left part way; does nothing when there is none. */
     private val finishUnlink: suspend () -> Unit,
+    /** Stores what the phone has since allowed the tablet with this id. */
+    private val saveAccess: (deviceId: String, capabilities: Set<String>) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
     /** Monotonic milliseconds, for waiting: the wall clock can be set. */
     private val elapsed: () -> Long = { System.nanoTime() / 1_000_000 },
@@ -137,13 +145,22 @@ class PhoneMirrorSync(
     private val reported: MutableSet<String> = ConcurrentHashMap.newKeySet()
     internal val reportedCount get() = reported.size
 
+    /** When, on [elapsed], the phone's statements were last read. Null: read them at the next pass. */
+    @Volatile private var accessReadAt: Long? = null
+
+    /** The server refused something, or the app came to the front: access may have changed. */
+    fun accessStale() {
+        accessReadAt = null
+    }
+
     private val mutable = MutableStateFlow(SyncUiState())
     val state: StateFlow<SyncUiState> = mutable.asStateFlow()
 
     private class Pass(val outcome: SyncOutcome, val revoked: String? = null)
 
-    /** [reason] names the trigger for the caller's sake; nothing depends on it. */
+    /** [reason] names the trigger; someone at the screen also has the access read again. */
     suspend fun sync(reason: String): SyncOutcome {
+        if (reason in AT_THE_SCREEN) accessStale()
         // With a wipe still failing there is nothing to sync, and its error has to stay visible.
         if (!guarded(finishUnlink)) return SyncOutcome(emptyList(), false)
         val ticket = requested.incrementAndGet()
@@ -204,6 +221,7 @@ class PhoneMirrorSync(
                 mutable.value = SyncUiState()
                 blockedUntil = null
                 reported.clear()
+                accessReadAt = null
             }
             if (blockedUntil?.let { elapsed() < it } == true) return stopped
             mutable.update { it.copy(syncing = true) }
@@ -229,6 +247,7 @@ class PhoneMirrorSync(
             return stopped
         } catch (e: SyncFailure) {
             mutable.update { it.copy(error = e.error, retryAfterMs = e.retryAfterMs) }
+            if (e.forbidden) accessStale()
             if (e.rateLimited) blockedUntil = elapsed() + (e.retryAfterMs ?: 0)
             // What did arrive before the failure should not wait for a pass that succeeds.
             return Pass(SyncOutcome(mirror?.let { arrivedSoFar(it) }.orEmpty(), false))
@@ -249,6 +268,12 @@ class PhoneMirrorSync(
 
     private suspend fun drain(session: SyncSession, mirror: Mirror, keySync: KeySync): Drained {
         if (store.meta(LINKED_AT) == null) mirror.write { putMeta(MirrorMeta(LINKED_AT, clock().toString())) }
+        val readsContacts = readAccess(session, mirror)?.contains(SyncSession.CONTACTS_READ) ?: session.readsContacts
+        followContactsAccess(mirror, readsContacts)
+        // Without the permission nothing of the phone book is stored, readable or not.
+        val kept: (List<MirrorEvent>) -> List<MirrorEvent> = { events ->
+            if (readsContacts) events else events.filterNot { it.event.type in MirrorProjector.CONTACT_TYPES }
+        }
         var keyError: SyncError? = null
         // Messages replicate even when keys cannot be fetched: they wait, locked.
         val refreshKeys: suspend () -> Unit = {
@@ -264,7 +289,7 @@ class PhoneMirrorSync(
         }
         refreshKeys()
 
-        val snapshot = SnapshotBootstrap(session.api, mirror, keys, refreshKeys) { rows ->
+        val snapshot = SnapshotBootstrap(session.api, mirror, keys, refreshKeys, kept) { rows ->
             mutable.update { it.copy(firstSyncRows = rows) }
         }
         var restarts = 0
@@ -278,9 +303,9 @@ class PhoneMirrorSync(
                 // New messages first, and again between the pieces of a long walk. What has
                 // arrived is handed over before more long work, the walk or the phone book.
                 do {
-                    delta(session, mirror, keySync, refreshKeys)
-                    val walked = walkLocked(mirror)
-                    if (!walked || (session.readsContacts && store.meta(ContactsBootstrap.PENDING) != null)) {
+                    delta(session, mirror, keySync, refreshKeys, kept)
+                    val walked = walkLocked(mirror, kept)
+                    if (!walked || (readsContacts && store.meta(ContactsBootstrap.PENDING) != null)) {
                         val live = arrivals(mirror, prune = false)
                         if (live.any { it.messageId !in reported }) return Drained(live, keyError, moreToDo = true)
                     }
@@ -291,8 +316,51 @@ class PhoneMirrorSync(
                 if (++restarts > MAX_RESTARTS) throw SyncFailure(SyncError.SERVER)
             }
         }
-        if (session.readsContacts) loadContacts(session.api, mirror)
+        if (readsContacts) loadContacts(session.api, mirror)
         return Drained(arrivals(mirror, prune = true), keyError)
+    }
+
+    /**
+     * Reads the statements the phone has signed since the last look, at most every few minutes.
+     * A server that cannot say, or does not know the route, leaves things as they are.
+     *
+     * @return the capabilities a newer statement gives, or null.
+     */
+    private suspend fun readAccess(session: SyncSession, mirror: Mirror): Set<String>? {
+        if (accessReadAt?.let { elapsed() - it < ACCESS_EVERY_MS } == true) return null
+        val after = maxOf(session.pinned.trustSequence, store.meta(ACCESS_AFTER)?.toLong() ?: 0)
+        val result = withTimeoutOrNull(keyTimeoutMs) { session.api.trustStatements(after) } ?: return null
+        if (result == ApiResult.Revoked) result.value()
+        val page = (result as? ApiResult.Ok)?.value ?: return null
+        val array = page.optJSONArray("statements") ?: return null
+        val statements = (0 until array.length()).mapNotNull(array::optJSONObject)
+        accessReadAt = elapsed()
+        val granted = AccessStatements.newest(statements, session.pinned, after)
+        val newest = statements.maxOfOrNull { it.optLong("trustSequence") } ?: 0
+        if (granted != null || newest > after) {
+            mirror.write {
+                if (granted != null) saveAccess(session.deviceId, granted)
+                putMeta(MirrorMeta(ACCESS_AFTER, maxOf(after, newest).toString()))
+            }
+        }
+        return granted
+    }
+
+    /** Contacts gained are loaded; contacts taken away are deleted, with what was waiting to load. */
+    private suspend fun followContactsAccess(mirror: Mirror, readsContacts: Boolean) {
+        val before = store.meta(ACCESS_CONTACTS)
+        val now = if (readsContacts) "1" else "0"
+        if (before == now) return
+        mirror.write {
+            if (readsContacts) {
+                if (before != null) putMeta(MirrorMeta(ContactsBootstrap.PENDING, "1"))
+                putMeta(MirrorMeta(ACCESS_CONTACTS, now))
+            } else {
+                deleteMeta(ContactsBootstrap.PENDING)
+                deleteMeta(ContactsBootstrap.WAITING_AFTER)
+                applyPage(emptyList(), mapOf(ACCESS_CONTACTS to now), null, resetContacts = true)
+            }
+        }
     }
 
     /** Names are not worth failing the messages for; a load that fails is tried again. */
@@ -301,6 +369,7 @@ class PhoneMirrorSync(
             ContactsBootstrap(api, mirror, keys).run()
         } catch (e: SyncFailure) {
             if (e.error == SyncError.STORAGE) throw e
+            if (e.forbidden) accessStale()
         }
     }
 
@@ -310,6 +379,7 @@ class PhoneMirrorSync(
         mirror: Mirror,
         keySync: KeySync,
         refreshKeys: suspend () -> Unit,
+        kept: (List<MirrorEvent>) -> List<MirrorEvent>,
     ) {
         val api = session.api
         while (true) {
@@ -332,7 +402,7 @@ class PhoneMirrorSync(
             val next = SyncWire.integer(page, "nextCursor")
             requireValid(next > cursor && events.all { it.sequence > cursor && it.sequence <= next })
             keySync.install(relevant)
-            val decoded = SyncWire.decrypt(keys, relevant)
+            val decoded = kept(SyncWire.decrypt(keys, relevant))
             val baseline = baseline()
             val meta = mutableMapOf(SnapshotBootstrap.DELTA_CURSOR to next.toString())
             if (completesPhoneBook(relevant)) meta[ContactsBootstrap.PENDING] = "1"
@@ -379,13 +449,13 @@ class PhoneMirrorSync(
      *
      * @return true when no walk is pending; false after [WALK_PAGES] pages, to fetch new events.
      */
-    private suspend fun walkLocked(mirror: Mirror): Boolean {
+    private suspend fun walkLocked(mirror: Mirror, kept: (List<MirrorEvent>) -> List<MirrorEvent>): Boolean {
         val baseline = baseline()
         repeat(WALK_PAGES) {
             coroutineContext.ensureActive()
             val after = store.meta(KeySync.RETRY_LOCKED) ?: return true
             val page = store.lockedEvents(after.ifEmpty { null }, LOCKED_PAGE)
-            val opened = SyncWire.decrypt(keys, page.events).filter { it.payload != null }
+            val opened = kept(SyncWire.decrypt(keys, page.events)).filter { it.payload != null }
             if (opened.isNotEmpty()) mirror.write { applyPage(opened, emptyMap(), baseline) }
             val next = page.next
             mirror.write {
@@ -442,6 +512,10 @@ class PhoneMirrorSync(
         private const val LOCKED_PAGE = 200
         private const val WALK_PAGES = 10
         private const val KEY_TIMEOUT_MS = 5_000L
+        private const val ACCESS_EVERY_MS = 5 * 60_000L
+        private const val ACCESS_AFTER = "access.after"
+        private const val ACCESS_CONTACTS = "access.contacts"
+        private val AT_THE_SCREEN = setOf("resume", "foreground")
         private const val CLOCK_SKEW_MS = 5 * 60_000L
         private const val MAX_NOTIFY_AGE_MS = 48 * 3_600_000L
 
@@ -458,6 +532,7 @@ class PhoneMirrorSync(
                     openSession = { SyncSession.open(CompanionState.get(app), AndroidCompanionKeys.get(app)) },
                     onRevoked = { CompanionUnlinker.get(app).unlink(it, notifyServer = false) },
                     finishUnlink = { CompanionUnlinker.get(app).resume() },
+                    saveAccess = { id, capabilities -> CompanionState.get(app).updateCapabilities(id, capabilities) },
                     elapsed = SystemClock::elapsedRealtime,
                 ).also { instance = it }
             }

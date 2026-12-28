@@ -128,7 +128,7 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows, MirrorSyncStore, Outb
             deleteContactOrder()
             deleteMeta(MirrorPage.CONTACTS_FLOOR)
         }
-        MirrorPage.write(this, events, meta, notifyAfter)
+        MirrorPage.write(this, events, meta, notifyAfter, contactsReset = resetContacts)
     }
 
     @Transaction

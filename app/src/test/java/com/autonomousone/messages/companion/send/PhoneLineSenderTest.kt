@@ -39,6 +39,8 @@ class PhoneLineSenderTest {
     private var clock = NOW
     private var canSend = true
     private var canMarkRead = true
+    private var linkedAs = CryptoFixtures.DEVICE
+    private var forbidden = 0
     private var lines = linesState()
     private val revoked = mutableListOf<String>()
     private var queued = 0
@@ -50,8 +52,9 @@ class PhoneLineSenderTest {
         store = db,
         lines = { lines },
         openSession = {
-            if (state.isLinked) SendSession(CryptoFixtures.DEVICE, server, canSend, canMarkRead) else null
+            if (state.isLinked) SendSession(linkedAs, server, canSend, canMarkRead) else null
         },
+        onForbidden = { forbidden++ },
         onRevoked = { revoked += it },
         onQueued = { check(!queueingFails); queued++ },
         clock = { clock },
@@ -321,6 +324,31 @@ class PhoneLineSenderTest {
         clock += 2_000
         flush()
         assertEquals(1, server.commands.size)
+    }
+
+    @Test fun aNewLinkIsNotHeldByTheOldOnesRateLimit() {
+        queue()
+        server.beforePost = { ApiResult.Http(429, "send_rate_limit", 30_000) }
+        flush()
+        server.beforePost = { null }
+        state.clear()
+        flush() // the pass the unlink leaves behind
+        linkedAs = "tablet-2"
+        state.link(
+            LinkRecord(
+                CryptoFixtures.ORIGIN, "token", "{}", emptySet(),
+                CryptoFixtures.Tablet().pinned().copy(deviceId = linkedAs),
+            ),
+        )
+        flush()
+        assertEquals(1, server.commands.size)
+    }
+
+    @Test fun aForbiddenAnswerAsksForTheAccessToBeReadAgain() {
+        queue()
+        server.beforePost = { ApiResult.Http(403, "capability_denied", null) }
+        flush()
+        assertEquals(1, forbidden)
     }
 
     @Test fun aRefusalOfTheFirstAttemptMayBeRetriedUnderANewId() {

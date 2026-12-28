@@ -25,6 +25,17 @@ internal class FakePhone {
     fun historyGrantAt(trustSequence: Long, keyId: String) =
         tablet.history(MessageCrypto.randomKey(), trustSequence, keyId = keyId).at("g-$keyId")
 
+    /** The statement the phone signs when "Manage" changes this tablet's access, as GMweb lists it. */
+    fun accessChange(trustSequence: Long, vararg capabilities: String, device: String = CryptoFixtures.DEVICE): JSONObject {
+        val payload = JSONObject()
+            .put("version", 1).put("accountId", "default").put("statementId", "st-$trustSequence")
+            .put("operation", "DEVICE_CAPABILITIES_CHANGED").put("deviceId", device)
+            .put("trustSequence", trustSequence).put("capabilities", JSONArray(capabilities.toList()))
+            .put("historyGrant", "FULL_HISTORY").put("issuedAt", trustSequence)
+        payload.put("rootSignature", tablet.signStatement(payload))
+        return JSONObject().put("trustSequence", trustSequence).put("payload", payload)
+    }
+
     fun spareGrant(n: Int) = tablet.keyring(MessageCrypto.randomKey(), keyId = "spare-$n").at("g-spare")
 
     /** One chunk of a phone book, sealed as `ContactsSyncPublisher` does. */
@@ -144,6 +155,13 @@ internal class FakeGmweb : SyncApi {
         JSONObject().put("events", JSONArray(page.map(::json)))
             .put("nextBeforeSequence", page.lastOrNull()?.sequence ?: JSONObject.NULL)
             .put("hasMore", older.size > page.size)
+    }
+
+    /** What GMweb relays of the phone's signed trust statements. */
+    val statements = mutableListOf<JSONObject>()
+
+    override suspend fun trustStatements(after: Long) = answer("statements $after") {
+        JSONObject().put("statements", JSONArray(statements.filter { it.getLong("trustSequence") > after }))
     }
 
     override suspend fun ack(cursor: Long, replicaGeneration: String, snapshotVersion: Long) =
