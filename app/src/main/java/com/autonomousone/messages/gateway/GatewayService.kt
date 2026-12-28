@@ -15,6 +15,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.autonomousone.messages.MainActivity
+import com.autonomousone.messages.companion.CompanionState
 import com.autonomousone.messages.gateway.health.GatewayHealthRecorder
 import com.autonomousone.messages.gateway.wake.AgentAuthWakeSigner
 import com.autonomousone.messages.gateway.wake.PollingWakeSource
@@ -168,7 +169,11 @@ class GatewayService : Service() {
                 GatewayForegroundStartPolicy.StartReason.USER_OR_APP,
             deferOnFailure: Boolean = true
         ): Boolean {
-            if (!GatewayAccessPolicy.canStart(GatewayPreferences(context).hasGatewayConsent)) return false
+            if (!GatewayAccessPolicy.canStart(
+                    GatewayPreferences(context).hasGatewayConsent,
+                    CompanionState.get(context).isCompanion
+                )
+            ) return false
             val intent = Intent(context, GatewayService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_START_REASON, reason.name)
@@ -205,10 +210,12 @@ class GatewayService : Service() {
          * retries from onCreate/onStartCommand.
          */
         fun reconnectNow(context: Context) {
+            if (CompanionState.get(context).isCompanion) return
             ConnectionSupervisor.peek()?.retryNow() ?: retryNow(context)
         }
 
         fun retryNow(context: Context) {
+            if (CompanionState.get(context).isCompanion) return
             val intent = Intent(context, GatewayService::class.java).apply {
                 action = ACTION_RETRY_NOW
                 putExtra(EXTRA_START_REASON, GatewayForegroundStartPolicy.StartReason.RETRY.name)
@@ -246,9 +253,17 @@ class GatewayService : Service() {
         }
     }
 
+    /** False when onCreate built nothing, so there is nothing to stop. */
+    private var componentsBuilt = false
+
     override fun onCreate() {
         super.onCreate()
         prefs = GatewayPreferences(this)
+        // A linked tablet builds no gateway component at all; onStartCommand only stops again.
+        if (CompanionState.get(this).isCompanion) {
+            createNotificationChannel()
+            return
+        }
         // Registered for the service's whole life: replication must not depend on a screen being
         // open, and a change that arrives while offline still has to become durable locally.
         changeRelay = com.autonomousone.messages.observer.GatewayChangeRelay(this)
@@ -487,6 +502,7 @@ class GatewayService : Service() {
             }
         }
         createNotificationChannel()
+        componentsBuilt = true
     }
 
     /** STAGE-4: the one place the WSS source is constructed, so its wiring is auditable. */
@@ -577,6 +593,15 @@ class GatewayService : Service() {
         // legal foregroundServiceType depends on it (a boot start may not use dataSync on
         // Android 15+) and the type is chosen in startForegroundNotification below.
         recordStartReason(intent)
+        // The watchdog alarm and a sticky revival reach the service without startGateway.
+        if (CompanionState.get(this).isCompanion) {
+            // A foreground start must be answered with startForeground before stopping.
+            if (intent?.action != ACTION_STOP) startForegroundNotification()
+            if (componentsBuilt) shutdownComponents()
+            stopForegroundLike()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_STOP -> {
                 supervisor.stop() // flips desired OFF persistently
@@ -615,6 +640,7 @@ class GatewayService : Service() {
      * onDestroy, including force-stop-adjacent kills where onDestroy fires.
      */
     private fun scheduleRestartWatchdog() {
+        if (CompanionState.get(this).isCompanion) return
         if (!GatewayAccessPolicy.shouldAutoReconnect(
                 prefs.hasGatewayConsent,
                 prefs.gatewayDesiredEnabled
@@ -753,6 +779,10 @@ class GatewayService : Service() {
         // v2.6.11: if this death was NOT user-initiated (ACTION_STOP already
         // cleared the desired state), arm the alarm watchdog so the pull
         // bridge comes back even under Doze — this is the 503-killer.
+        if (!componentsBuilt) {
+            super.onDestroy()
+            return
+        }
         scheduleRestartWatchdog()
         changeRelay.stop()
         subscriptionMonitor.stop()

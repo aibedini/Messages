@@ -11,6 +11,7 @@
         <exclude domain="database" path="phone_mirror.db-wal"/>
         <exclude domain="database" path="phone_mirror.db-shm"/>
         <exclude domain="sharedpref" path="companion_keys.xml"/>
+        <exclude domain="sharedpref" path="companion_state.xml"/>
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="sms_gateway_prefs.xml"/>
@@ -19,5 +20,6 @@
         <exclude domain="database" path="phone_mirror.db-wal"/>
         <exclude domain="database" path="phone_mirror.db-shm"/>
         <exclude domain="sharedpref" path="companion_keys.xml"/>
+        <exclude domain="sharedpref" path="companion_state.xml"/>
     </device-transfer>
 </data-extraction-rules>

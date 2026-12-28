@@ -1,0 +1,60 @@
+package com.autonomousone.messages.companion
+
+import android.content.Context
+import com.autonomousone.messages.companion.crypto.AndroidCompanionKeys
+import com.autonomousone.messages.companion.crypto.CompanionKeys
+import com.autonomousone.messages.companion.data.PhoneMirrorDatabase
+import com.autonomousone.messages.companion.net.CompanionApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Removes the link and everything of the phone's from this tablet. The tablet's own SMS live
+ * elsewhere and are not touched. The link state goes last, so an interrupted wipe can be run again.
+ */
+class CompanionUnlinker(
+    private val state: CompanionState,
+    private val keys: CompanionKeys,
+    private val wipeMirror: suspend () -> Unit,
+    private val api: (origin: String, token: () -> String?) -> CompanionApi,
+) {
+    private val mutex = Mutex()
+
+    /** @param notifyServer false when the server has already ended the link ([com.autonomousone.messages.companion.net.ApiResult.Revoked]). */
+    suspend fun unlink(notifyServer: Boolean = true) = mutex.withLock {
+        withContext(NonCancellable + Dispatchers.IO) {
+            if (!state.isCompanion) return@withContext
+            if (notifyServer) endServerSession()
+            wipeMirror()
+            keys.wipe()
+            state.clear()
+        }
+    }
+
+    /** Best effort: unlinking must work offline. */
+    private suspend fun endServerSession() {
+        val origin = state.serverOrigin ?: return
+        val token = state.token() ?: return
+        runCatching { withTimeoutOrNull(SERVER_TIMEOUT_MS) { api(origin) { token }.unlink() } }
+    }
+
+    companion object {
+        private const val SERVER_TIMEOUT_MS = 10_000L
+
+        @Volatile private var instance: CompanionUnlinker? = null
+
+        fun get(context: Context): CompanionUnlinker = instance ?: synchronized(this) {
+            val app = context.applicationContext
+            instance ?: CompanionUnlinker(
+                state = CompanionState.get(app),
+                keys = AndroidCompanionKeys.get(app),
+                wipeMirror = { PhoneMirrorDatabase.get(app).erase() },
+                api = { origin, token -> CompanionApi(origin, token) },
+            ).also { instance = it }
+        }
+    }
+}

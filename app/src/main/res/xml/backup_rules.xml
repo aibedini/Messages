@@ -13,4 +13,5 @@
     <exclude domain="database" path="phone_mirror.db-wal"/>
     <exclude domain="database" path="phone_mirror.db-shm"/>
     <exclude domain="sharedpref" path="companion_keys.xml"/>
+    <exclude domain="sharedpref" path="companion_state.xml"/>
 </full-backup-content>

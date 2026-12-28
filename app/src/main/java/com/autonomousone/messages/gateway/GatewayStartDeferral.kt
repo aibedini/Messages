@@ -2,6 +2,7 @@ package com.autonomousone.messages.gateway
 
 import android.content.Context
 import android.util.Log
+import com.autonomousone.messages.companion.CompanionState
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -39,6 +40,7 @@ object GatewayStartDeferral {
     const val WORK_NAME = "gateway-start-rearm"
 
     fun defer(context: Context) {
+        if (CompanionState.get(context).isCompanion) return
         val request = OneTimeWorkRequestBuilder<GatewayReArmWorker>()
             .setConstraints(
                 Constraints.Builder()
@@ -66,6 +68,8 @@ class GatewayReArmWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        // Nothing to retry on a linked tablet; without this a queued re-arm would back off forever.
+        if (CompanionState.get(applicationContext).isCompanion) return Result.success()
         // deferOnFailure = false: this worker's own Result.retry() is the deferral. Letting
         // startGateway defer as well would have each enqueueing work for the other.
         val started = GatewayService.startGateway(

@@ -1,5 +1,6 @@
 package com.autonomousone.messages.data
 
+import com.autonomousone.messages.companion.CompanionState
 import android.content.Context
 import android.provider.Telephony
 import android.util.Log
@@ -157,6 +158,7 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
      */
     @Volatile
     internal var syncAllowed: Boolean = true
+        get() = field && !CompanionState.processLinked // a linked tablet replicates nothing
         set(value) {
             if (field != value) {
                 Log.i(TAG, "sync_allowed_changed previous=$field new=$value")
@@ -567,6 +569,7 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
      * there is nothing new: the cursor page is empty and inserts deduplicate.
      */
     fun requestCloudBackfillForLinkedDevice(deviceId: String) {
+        if (CompanionState.processLinked) return
         ensureLoop()
         cloudBackfills.trySend(deviceId)
     }
@@ -1989,6 +1992,7 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
         windowMs: Long = RECONCILE_WINDOW_MS,
         limit: Int = RECONCILE_LIMIT
     ): ReconcileResult = withContext(Dispatchers.IO) {
+        if (CompanionState.processLinked) return@withContext ReconcileResult(examined = 0, recovered = 0)
         val since = now - windowMs
         val rows = runCatching { db.mirrorReconcileDao().recentWindow(since, limit) }
             .getOrDefault(emptyList())
@@ -2045,6 +2049,7 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
         now: Long = System.currentTimeMillis(),
         limit: Int = MirrorVerifyPolicy.PAGE_LIMIT
     ): Int = withContext(Dispatchers.IO) {
+        if (CompanionState.processLinked) return@withContext 0
         var examined = 0
         for (source in listOf(MessageEntity.SOURCE_SMS, MessageEntity.SOURCE_MMS)) {
             examined += runCatching { verifyMirrorPageFor(source, now, limit) }.getOrDefault(0)

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.autonomousone.messages.BuildConfig
+import com.autonomousone.messages.companion.CompanionGate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -190,6 +191,11 @@ class RegistrationManager(
         baseUrlOverride: String? = null,
         setupClaim: JSONObject? = null,
     ): Boolean = withContext(Dispatchers.IO) {
+        if (CompanionGate.blocksPrimaryRole(context)) {
+            lastFailureReason = "linked_tablet"
+            onLog("Cloud registration blocked: this device is a linked tablet")
+            return@withContext false
+        }
         if (requireConsent && !prefs.hasGatewayConsent) {
             onLog("Cloud registration blocked: gateway consent is required")
             return@withContext false

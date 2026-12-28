@@ -17,6 +17,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.autonomousone.messages.classification.SpamHeuristicRescan
+import com.autonomousone.messages.companion.CompanionState
 import com.autonomousone.messages.diagnostics.DebugFrameMetrics
 import com.autonomousone.messages.diagnostics.DebugStrictMode
 import com.autonomousone.messages.diagnostics.DiagnosticsPreferences
@@ -52,6 +53,8 @@ class MessagesApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Holders.init(this)
+        // First: it publishes the link flag that the gateway and sync guards read.
+        CompanionState.get(this)
         DiagnosticLog.initialize(this)
         com.autonomousone.messages.evechat.EveChatSession.get(this).install()
         com.autonomousone.messages.sms.SmsCallHoldWorker.resumeIfNeeded(this)
@@ -98,6 +101,7 @@ class MessagesApp : Application() {
      * Log tags match the FIX 2 logcat grep: `backfill_triggered_after_*`.
      */
     private fun maybeTriggerStartupCloudBackfill() {
+        if (CompanionState.get(this).isCompanion) return
         try {
             val prefs = com.autonomousone.messages.gateway.GatewayPreferences(this)
             if (!prefs.identityRegistered) {
@@ -182,6 +186,7 @@ class MessagesApp : Application() {
      * thread, and best-effort — reconciliation failing must never stop the app starting.
      */
     private fun reconcileMissedMessages() {
+        if (CompanionState.get(this).isCompanion) return
         diagnosticsScope.launch {
             try {
                 val result = com.autonomousone.messages.data.TelephonySyncCoordinator
