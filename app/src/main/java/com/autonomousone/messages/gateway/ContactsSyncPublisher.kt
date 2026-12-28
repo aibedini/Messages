@@ -52,7 +52,8 @@ class ContactsSyncPublisher(
 
         /**
          * One event's plain outbox row. Contacts, with their photos, go in the background group:
-         * messages and statuses are never kept waiting behind them.
+         * messages and statuses are never kept waiting behind them. They rank with the history rows,
+         * in queue order: anything ranked after those could wait as long as the history upload.
          */
         internal fun row(eventId: String, type: String, payload: JSONObject): GatewayEventOutboxEntity =
             GatewayEventFactory.outboxRow(
@@ -61,7 +62,7 @@ class ContactsSyncPublisher(
                 conversationId = CONTACTS_AGGREGATE,
                 payloadJson = payload.toString(),
                 source = GatewayEventOutboxEntity.SOURCE_RECONCILIATION,
-            ).copy(priority = GatewayEventOutboxEntity.PRIORITY_RECONCILIATION)
+            ).copy(priority = GatewayEventOutboxEntity.PRIORITY_BACKFILL)
 
         /** At most [MAX_CONTACTS_PER_EVENT] items and, unless one alone is larger, [maxBytes]. */
         internal fun <T> chunks(

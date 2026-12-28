@@ -7,6 +7,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.sql.DriverManager
 
 class ContactsSyncPublisherTest {
     @Test fun `snapshot chunks contain at most one hundred contacts`() {
@@ -18,6 +19,29 @@ class ContactsSyncPublisherTest {
         val row = ContactsSyncPublisher.row("e1", ContactsSyncPublisher.SNAPSHOT, JSONObject())
         assertTrue(GatewayEventOutboxEntity.isBackground(row.priority))
         assertEquals(GatewayEventOutboxEntity.SOURCE_RECONCILIATION, row.source)
+    }
+
+    /** The history producer refills BACKFILL, so anything ranked after it could wait for hours. */
+    @Test fun `contacts keep their place among the history rows`() {
+        val contacts = ContactsSyncPublisher.row("e1", ContactsSyncPublisher.SNAPSHOT, JSONObject()).priority
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { db ->
+            db.createStatement().use { it.execute("CREATE TABLE o (id INTEGER PRIMARY KEY, priority TEXT)") }
+            db.prepareStatement("INSERT INTO o (id, priority) VALUES (?, ?)").use { insert ->
+                listOf(GatewayEventOutboxEntity.PRIORITY_BACKFILL, contacts, GatewayEventOutboxEntity.PRIORITY_BACKFILL)
+                    .forEachIndexed { index, priority ->
+                        insert.setInt(1, index + 1)
+                        insert.setString(2, priority)
+                        insert.executeUpdate()
+                    }
+            }
+            val order = db.createStatement().use { statement ->
+                val rows = statement.executeQuery(
+                    "SELECT id FROM o ORDER BY " + GatewayEventOutboxEntity.BACKGROUND_ORDER_SQL + ", id",
+                )
+                buildList { while (rows.next()) add(rows.getInt(1)) }
+            }
+            assertEquals(listOf(1, 2, 3), order)
+        }
     }
 
     @Test fun `a chunk ends where the next item would pass the byte limit`() {
