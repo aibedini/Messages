@@ -1,6 +1,7 @@
 package com.autonomousone.messages.companion.sync
 
 import android.content.Context
+import android.os.SystemClock
 import com.autonomousone.messages.companion.CompanionBarrier
 import com.autonomousone.messages.companion.CompanionState
 import com.autonomousone.messages.companion.CompanionUnlinker
@@ -8,10 +9,12 @@ import com.autonomousone.messages.companion.LinkEndedException
 import com.autonomousone.messages.companion.crypto.AndroidCompanionKeys
 import com.autonomousone.messages.companion.crypto.CompanionKeys
 import com.autonomousone.messages.companion.crypto.GrantOpener
+import com.autonomousone.messages.companion.crypto.SyncEvent
 import com.autonomousone.messages.companion.data.MirrorKeyStore
 import com.autonomousone.messages.companion.data.MirrorMessage
 import com.autonomousone.messages.companion.data.MirrorMeta
 import com.autonomousone.messages.companion.data.MirrorPage
+import com.autonomousone.messages.companion.data.MirrorProjector
 import com.autonomousone.messages.companion.data.MirrorSyncStore
 import com.autonomousone.messages.companion.data.PhoneMirrorDatabase
 import com.autonomousone.messages.companion.data.SecureStoreKeyWrapper
@@ -51,8 +54,14 @@ data class SyncUiState(
  * way.
  * @property caughtUp true when everything the server had is applied and no locked row still waits to
  * be tried with a new key.
+ * @property moreToDo the pass stopped early so that [newIncoming] can be notified now; call
+ * [PhoneMirrorSync.sync] again, after confirming, for the rest.
  */
-data class SyncOutcome(val newIncoming: List<MirrorMessage>, val caughtUp: Boolean)
+data class SyncOutcome(
+    val newIncoming: List<MirrorMessage>,
+    val caughtUp: Boolean,
+    val moreToDo: Boolean = false,
+)
 
 /** What one pass needs of the current link. [close] zeroes [privateKey]. */
 class SyncSession(
@@ -111,6 +120,8 @@ class PhoneMirrorSync(
     /** Finishes an unlink left part way; does nothing when there is none. */
     private val finishUnlink: suspend () -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Monotonic milliseconds, for waiting: the wall clock can be set. */
+    private val elapsed: () -> Long = { System.nanoTime() / 1_000_000 },
     private val keyTimeoutMs: Long = KEY_TIMEOUT_MS,
 ) {
     private val mutex = Mutex()
@@ -118,8 +129,11 @@ class PhoneMirrorSync(
     private var served = 0L
     private var lastCaughtUp = false
     @Volatile private var stateOwner: String? = null
-    /** The end of the server's last 429 window. */
-    private var blockedUntil = 0L
+    /** The end of the server's last 429 window, on [elapsed]. */
+    private var blockedUntil: Long? = null
+
+    /** Arrivals already handed to a caller: a pass stops early only for others. */
+    private val reported = HashSet<String>()
 
     private val mutable = MutableStateFlow(SyncUiState())
     val state: StateFlow<SyncUiState> = mutable.asStateFlow()
@@ -128,19 +142,21 @@ class PhoneMirrorSync(
 
     /** [reason] names the trigger for the caller's sake; nothing depends on it. */
     suspend fun sync(reason: String): SyncOutcome {
-        guarded(finishUnlink)
+        // With a wipe still failing there is nothing to sync, and its error has to stay visible.
+        if (!guarded(finishUnlink)) return SyncOutcome(emptyList(), false)
         val ticket = requested.incrementAndGet()
         val pass = mutex.withLock {
             // A pass that began after this call has already done its work.
             if (served >= ticket) return SyncOutcome(emptyList(), lastCaughtUp)
             val covers = requested.get()
-            if (clock() < blockedUntil) return SyncOutcome(emptyList(), false)
             val pass = withContext(Dispatchers.IO) { barrier.cancellable { pass() } }
                 ?: Pass(SyncOutcome(emptyList(), false)).also {
                     mutable.value = SyncUiState()
-                    blockedUntil = 0
+                    blockedUntil = null
                 }
-            served = covers
+            pass.outcome.newIncoming.forEach { reported += it.messageId }
+            // A pass that stopped early did not do the work of the calls that wait for it.
+            if (!pass.outcome.moreToDo) served = covers
             lastCaughtUp = pass.outcome.caughtUp
             pass
         }
@@ -149,15 +165,16 @@ class PhoneMirrorSync(
     }
 
     /** A failed wipe leaves the tablet unlinking; the next sync or start tries again. */
-    private suspend fun guarded(unlinkWork: suspend () -> Unit) {
+    private suspend fun guarded(unlinkWork: suspend () -> Unit): Boolean =
         try {
             unlinkWork()
+            true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             mutable.update { it.copy(error = SyncError.STORAGE) }
+            false
         }
-    }
 
     /** The caller has shown notifications for [messageIds]; they are not returned again. */
     suspend fun confirmNotified(messageIds: Collection<String>) {
@@ -181,7 +198,10 @@ class PhoneMirrorSync(
             if (stateOwner != session.deviceId) {
                 stateOwner = session.deviceId
                 mutable.value = SyncUiState()
+                blockedUntil = null
+                reported.clear()
             }
+            if (blockedUntil?.let { elapsed() < it } == true) return stopped
             mutable.update { it.copy(syncing = true) }
             mirror = Mirror(store, barrier, session.deviceId)
             val keySync = KeySync(session.api, session.grants, mirror, keys, keyTimeoutMs)
@@ -194,7 +214,8 @@ class PhoneMirrorSync(
                     keysDegraded = it.keysDegraded || keySync.degraded,
                 )
             }
-            return Pass(SyncOutcome(drained.incoming, true))
+            val more = drained.moreToDo
+            return Pass(SyncOutcome(drained.incoming, caughtUp = !more, moreToDo = more))
         } catch (e: CancellationException) {
             throw e
         } catch (e: SyncRevoked) {
@@ -204,7 +225,7 @@ class PhoneMirrorSync(
             return stopped
         } catch (e: SyncFailure) {
             mutable.update { it.copy(error = e.error, retryAfterMs = e.retryAfterMs) }
-            if (e.rateLimited) blockedUntil = clock() + (e.retryAfterMs ?: 0)
+            if (e.rateLimited) blockedUntil = elapsed() + (e.retryAfterMs ?: 0)
             // What did arrive before the failure should not wait for a pass that succeeds.
             return Pass(SyncOutcome(mirror?.let { arrivedSoFar(it) }.orEmpty(), false))
         } catch (e: Exception) {
@@ -216,7 +237,11 @@ class PhoneMirrorSync(
         }
     }
 
-    private class Drained(val incoming: List<MirrorMessage>, val keyError: SyncError?)
+    private class Drained(
+        val incoming: List<MirrorMessage>,
+        val keyError: SyncError?,
+        val moreToDo: Boolean = false,
+    )
 
     private suspend fun drain(session: SyncSession, mirror: Mirror, keySync: KeySync): Drained {
         if (store.meta(LINKED_AT) == null) mirror.write { putMeta(MirrorMeta(LINKED_AT, clock().toString())) }
@@ -246,10 +271,16 @@ class PhoneMirrorSync(
                     snapshot.run()
                     mutable.update { it.copy(firstSync = false) }
                 }
-                // New messages first, and again between the pieces of a long walk.
+                // New messages first, and again between the pieces of a long walk. What has
+                // arrived is handed over before more long work, the walk or the phone book.
                 do {
                     delta(session, mirror, keySync, refreshKeys)
-                } while (!walkLocked(mirror))
+                    val walked = walkLocked(mirror)
+                    if (!walked || (session.readsContacts && store.meta(ContactsBootstrap.PENDING) != null)) {
+                        val live = arrivals(mirror, prune = false)
+                        if (live.any { it.messageId !in reported }) return Drained(live, keyError, moreToDo = true)
+                    }
+                } while (!walked)
                 break
             } catch (e: SnapshotNeeded) {
                 SnapshotBootstrap.invalidate(mirror)
@@ -299,10 +330,18 @@ class PhoneMirrorSync(
             keySync.install(relevant)
             val decoded = SyncWire.decrypt(keys, relevant)
             val baseline = baseline()
-            mirror.write { applyPage(decoded, mapOf(SnapshotBootstrap.DELTA_CURSOR to next.toString()), baseline) }
+            val meta = mutableMapOf(SnapshotBootstrap.DELTA_CURSOR to next.toString())
+            if (completesPhoneBook(relevant)) meta[ContactsBootstrap.PENDING] = "1"
+            mirror.write { applyPage(decoded, meta, baseline) }
             ack(api, next, generation, version, keySync, refreshKeys)
             if (page.opt("hasMore") != true) return
         }
+    }
+
+    /** News for a phone book that was incomplete when it was last looked for. */
+    private suspend fun completesPhoneBook(events: List<SyncEvent>): Boolean {
+        val after = store.meta(ContactsBootstrap.WAITING_AFTER)?.toLong() ?: return false
+        return events.any { it.type in MirrorProjector.CONTACT_TYPES && it.sequence > after }
     }
 
     private suspend fun baseline(): Long = store.meta(SnapshotBootstrap.BASELINE)?.toLong() ?: 0
@@ -415,6 +454,7 @@ class PhoneMirrorSync(
                     openSession = { SyncSession.open(CompanionState.get(app), AndroidCompanionKeys.get(app)) },
                     onRevoked = { CompanionUnlinker.get(app).unlink(it, notifyServer = false) },
                     finishUnlink = { CompanionUnlinker.get(app).resume() },
+                    elapsed = SystemClock::elapsedRealtime,
                 ).also { instance = it }
             }
         }

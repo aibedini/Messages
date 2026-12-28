@@ -36,6 +36,9 @@ interface MirrorSyncStore {
     /** Rows and [meta] (cursor) commit together. See [MirrorPage.write] for [notifyAfter]. */
     suspend fun applyPage(events: List<MirrorEvent>, meta: Map<String, String>, notifyAfter: Long?)
 
+    /** Forgets the phone book and its ordering, so that an older complete one can be applied. */
+    suspend fun resetContacts()
+
     /** The first page of a snapshot replaces the replica in one transaction. */
     suspend fun replaceWithSnapshot(events: List<MirrorEvent>, meta: Map<String, String>)
 
@@ -147,10 +150,19 @@ object MirrorPage {
         if (contactsChanged) retitle(rows)
         meta.forEach { (key, value) -> rows.putMeta(MirrorMeta(key, value)) }
         if (arrived.isNotEmpty()) {
-            val all = (arrivedIds(rows.meta(ARRIVED)) + arrived).distinct().takeLast(MAX_ARRIVED)
+            val all = newest(rows, (arrivedIds(rows.meta(ARRIVED)) + arrived).distinct())
             rows.putMeta(MirrorMeta(ARRIVED, JSONArray(all).toString()))
         }
         return candidates
+    }
+
+    /** At most [MAX_ARRIVED], dropping the oldest-dated: a walk adds old messages after new ones. */
+    private suspend fun newest(rows: MirrorRows, ids: List<String>): List<String> {
+        if (ids.size <= MAX_ARRIVED) return ids
+        return ids.map { it to (rows.message(it)?.dateMs ?: 0) }
+            .sortedBy { it.second }
+            .takeLast(MAX_ARRIVED)
+            .map { it.first }
     }
 
     internal fun arrivedIds(stored: String?): List<String> {

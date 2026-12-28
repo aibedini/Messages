@@ -100,6 +100,13 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows, MirrorSyncStore, Outb
     }
 
     @Transaction
+    override suspend fun resetContacts() {
+        clearContacts()
+        deleteContactOrder()
+        deleteMeta(MirrorPage.CONTACTS_FLOOR)
+    }
+
+    @Transaction
     override suspend fun replaceWithSnapshot(events: List<MirrorEvent>, meta: Map<String, String>) {
         clearForSnapshot()
         MirrorPage.write(this, events, meta)

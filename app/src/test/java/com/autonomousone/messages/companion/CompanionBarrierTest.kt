@@ -72,4 +72,27 @@ class CompanionBarrierTest {
         drain.await()
         assertEquals(listOf("drain ended", "wipe"), log)
     } }
+
+    @Test fun theWipeWaitsForWorkWhoseCallerWasCancelled(): Unit = runBlocking { withTimeout(20_000) {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val caller = async {
+            barrier.cancellable {
+                withContext(NonCancellable) {
+                    started.complete(Unit)
+                    release.await()
+                    log += "drain ended"
+                }
+            }
+        }
+        started.await()
+        caller.cancel()
+        repeat(5) { yield() }
+        state.markUnlinking()
+        val unlink = async { barrier.exclusive { log += "wipe" } }
+        repeat(5) { yield() }
+        release.complete(Unit)
+        unlink.await()
+        assertEquals(listOf("drain ended", "wipe"), log)
+    } }
 }

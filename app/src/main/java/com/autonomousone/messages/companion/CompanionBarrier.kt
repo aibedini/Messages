@@ -38,6 +38,9 @@ class CompanionBarrier(private val state: CompanionState) {
     suspend fun <T : Any> cancellable(work: suspend () -> T): T? = coroutineScope {
         val job = async(start = CoroutineStart.LAZY) { work() }
         running += job
+        // On completion, not when this caller stops waiting: a cancelled caller leaves while the
+        // work may still be ending, and the wipe has to see it until it has.
+        job.invokeOnCompletion { running -= job }
         try {
             // Registered before the check: an unlink either sees the job or is seen here.
             if (!state.isLinked) job.cancel()
@@ -45,8 +48,6 @@ class CompanionBarrier(private val state: CompanionState) {
         } catch (e: CancellationException) {
             ensureActive()
             null
-        } finally {
-            running -= job
         }
     }
 

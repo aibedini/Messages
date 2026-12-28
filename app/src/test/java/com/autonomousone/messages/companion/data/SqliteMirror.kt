@@ -35,6 +35,14 @@ internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore, Outbox
         transaction { MirrorPage.write(this, events, meta, notifyAfter) }
     }
 
+    override suspend fun resetContacts() {
+        transaction {
+            clearContacts()
+            update(DELETE_CONTACT_ORDER_SQL)
+            deleteMeta(MirrorPage.CONTACTS_FLOOR)
+        }
+    }
+
     override suspend fun replaceWithSnapshot(events: List<MirrorEvent>, meta: Map<String, String>) {
         transaction {
             for (sql in listOf(DELETE_MESSAGES_SQL, DELETE_CONVERSATIONS_SQL, DELETE_LOCKED_META_SQL, DELETE_CONTACT_ORDER_SQL)) {

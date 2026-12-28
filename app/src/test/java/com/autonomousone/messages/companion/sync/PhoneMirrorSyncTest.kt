@@ -34,6 +34,8 @@ class PhoneMirrorSyncTest {
     private val state = CompanionState(MemoryRows())
     private val barrier = CompanionBarrier(state)
     private var clock = LINKED_AT
+    private var elapsed = 0L
+    private var linkedId = CryptoFixtures.DEVICE
     private val revoked = mutableListOf<String>()
     private var pin = phone.tablet.pinned()
 
@@ -61,7 +63,7 @@ class PhoneMirrorSyncTest {
             val encryption = phone.tablet.encryption
             val scalar = CryptoFixtures.scalar(encryption)
             SyncSession(
-                CryptoFixtures.DEVICE, server,
+                linkedId, server,
                 GrantOpener(CryptoFixtures.DEVICE, scalar, CryptoFixtures.point(encryption), pin), scalar,
                 readsContacts = true,
             )
@@ -69,6 +71,7 @@ class PhoneMirrorSyncTest {
         onRevoked = { revoke(it) },
         finishUnlink = { finishUnlink() },
         clock = { clock },
+        elapsed = { elapsed },
         keyTimeoutMs = 200,
     )
 
@@ -92,6 +95,15 @@ class PhoneMirrorSyncTest {
     /** A caller that notifies, as it should. */
     private fun run() = runBlocking {
         sync.sync("test").also { sync.confirmNotified(it.newIncoming.map { m -> m.messageId }) }
+    }
+    /** A caller that goes on while there is more, as it should; returns every outcome. */
+    private fun settle(): List<SyncOutcome> {
+        val outcomes = mutableListOf(run())
+        while (outcomes.last().moreToDo) {
+            check(outcomes.size < 100) { "no progress" }
+            outcomes += run()
+        }
+        return outcomes
     }
     private fun unconfirmed() = runBlocking { sync.sync("test") }
     private fun message(id: String) = runBlocking { db.message(id) }
@@ -241,7 +253,7 @@ class PhoneMirrorSyncTest {
         run()
         grantKeys()
         server.calls.clear()
-        assertTrue(run().caughtUp)
+        assertTrue(settle().last().caughtUp)
         assertEquals("body-m2099", message("m2099")!!.body)
         assertNull(meta("keys.retryLocked"))
         assertEquals("delta runs again between pieces of the walk", 2, server.calls.count { it.startsWith("sync") })
@@ -629,11 +641,161 @@ class PhoneMirrorSyncTest {
         assertFalse(run().caughtUp)
         server.intercept = { null }
         server.calls.clear()
-        clock += 29_000
+        elapsed += 29_000
+        clock += 24 * HOUR
         assertFalse(run().caughtUp)
-        assertTrue(server.calls.isEmpty())
-        clock += 2_000
+        assertTrue("setting the clock does not end the window", server.calls.isEmpty())
+        assertEquals(SyncError.SERVER, sync.state.value.error)
+        elapsed += 2_000
+        clock -= 48 * HOUR
         assertTrue(run().caughtUp)
+    }
+
+    @Test fun aNewLinkIsNotHeldByTheOldOnesRateLimit() {
+        bootstrapped()
+        server.intercept = { if (it.startsWith("sync")) ApiResult.Http(429, "rate_limited", 30_000) else null }
+        assertFalse(run().caughtUp)
+        server.intercept = { null }
+        state.clear()
+        db.wipe()
+        linkedId = "tablet-2"
+        state.link(LinkRecord(CryptoFixtures.ORIGIN, "token", "{}", setOf("READ_MESSAGES"), pin.copy(deviceId = linkedId)))
+        server.calls.clear()
+        run()
+        assertTrue(server.calls.isNotEmpty())
+    }
+
+    @Test fun aWipeThatKeepsFailingStaysVisible() {
+        bootstrapped()
+        state.markUnlinking()
+        finishUnlink = { error("disk full") }
+        assertFalse(run().caughtUp)
+        assertEquals(SyncError.STORAGE, sync.state.value.error)
+    }
+
+    @Test fun theCapOnArrivalsDropsTheOldestNeverAFreshOne() {
+        bootstrapped()
+        server.events += phone.message("fresh", LINKED_AT + HOUR)
+        repeat(500) { server.events += phone.message("old%03d".format(it), LINKED_AT + it) }
+        val arrived = ids(unconfirmed())
+        assertEquals(500, arrived.size)
+        assertEquals("fresh", arrived.last())
+        assertFalse("old000" in arrived)
+    }
+
+    /** 2 100 messages that wait for keys, older than the link so that they never notify. */
+    private fun longLockedHistory(locked: FakePhone = phone, rows: Int = 2_100) {
+        assertTrue(run().caughtUp)
+        server.deltaPageSize = 5_000
+        repeat(rows) { server.events += locked.message("h%04d".format(it), LINKED_AT - 100 * HOUR) }
+        run()
+    }
+
+    @Test fun aMessageArrivingMidWalkIsReportedBeforeTheWalkEnds() {
+        longLockedHistory(rows = 4_100)
+        grantKeys()
+        // It arrives after the first piece of the walk.
+        var deltas = 0
+        server.intercept = {
+            if (it.startsWith("sync") && ++deltas == 2) server.events += phone.message("new", LINKED_AT)
+            null
+        }
+        val first = run()
+        assertEquals(listOf("new"), ids(first))
+        assertTrue(first.moreToDo)
+        assertFalse(first.caughtUp)
+        assertTrue("the walk goes on", meta("keys.retryLocked") != null)
+        assertTrue(settle().last().caughtUp)
+        assertEquals("body-h4099", message("h4099")!!.body)
+    }
+
+    @Test fun anArrivalThatIsNeverConfirmedDoesNotStallTheWalk() {
+        longLockedHistory(rows = 4_100)
+        grantKeys()
+        server.events += phone.message("new", LINKED_AT)
+        assertTrue(unconfirmed().moreToDo)
+        val second = unconfirmed()
+        assertTrue(second.caughtUp)
+        assertEquals(listOf("new"), ids(second))
+    }
+
+    @Test fun cancellingDuringAWalkAgainAndAgainLosesNoArrival(): Unit = bounded {
+        longLockedHistory()
+        grantKeys()
+        server.events += phone.message("new", LINKED_AT)
+        var outcome: SyncOutcome? = null
+        var attempts = 0
+        // Each attempt is cancelled after a few more steps than the one before.
+        while (outcome == null) {
+            attempts++
+            val running = async { sync.sync("a") }
+            val asked = server.calls.size
+            while (server.calls.size < asked + attempts.coerceAtMost(4) && !running.isCompleted) yield()
+            if (attempts < 6) running.cancel()
+            outcome = runCatching { running.await() }.getOrNull()
+        }
+        assertTrue(attempts > 1)
+        assertEquals(listOf("new"), ids(outcome))
+    }
+
+    @Test fun rowsThatStayLockedAfterANewKeyDoNotHoldBackArrivals() {
+        longLockedHistory(FakePhone())
+        phone.sequence = 10_000 // the two phones number their events apart
+        grantKeys()
+        server.events += phone.message("new", LINKED_AT)
+        assertEquals(listOf("new"), ids(run()))
+        assertTrue(settle().last().caughtUp)
+        assertNull(meta("keys.retryLocked"))
+        assertTrue(message("h0000")!!.locked)
+    }
+
+    @Test fun anIncompletePhoneBookIsNotFetchedAgainUntilThereIsNews() {
+        server.keyring += phone.contactsGrant()
+        server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "s1", 0, 2, "1111111" to "First")
+        server.baseline = phone.sequence
+        bootstrapped()
+        fun fetches() = server.calls.count { it.startsWith("contacts") }
+        assertEquals(1, fetches())
+        run()
+        server.events += phone.message("m1", LINKED_AT)
+        run()
+        assertEquals("an unrelated event is no news", 1, fetches())
+
+        val second = phone.contacts("CONTACTS_SNAPSHOT", "s1", 1, 2, "2222222" to "Second")
+        server.contacts += second
+        server.events += second
+        assertTrue(run().caughtUp)
+        assertEquals(2, fetches())
+        assertEquals("Second", runBlocking { db.contactName("2222222") })
+        assertEquals("First", runBlocking { db.contactName("1111111") })
+        assertNull(meta("contacts.waitingAfter"))
+    }
+
+    @Test fun anAbandonedNewerPhoneBookGivesTheCompleteOneBeforeIt() {
+        server.keyring += phone.contactsGrant()
+        server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "whole", 0, 1, "1111111" to "Whole")
+        server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "part", 0, 2, "2222222" to "Part")
+        server.baseline = phone.sequence
+        server.contactPageSize = 1
+        grantKeys()
+        assertTrue(run().caughtUp)
+        assertEquals("Whole", runBlocking { db.contactName("1111111") })
+        assertNull(runBlocking { db.contactName("2222222") })
+        assertTrue(meta("contacts.waitingAfter") != null)
+    }
+
+    @Test fun arrivalsAreReportedBeforeThePhoneBookIsLoaded() {
+        bootstrapped()
+        server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "s1", 0, 1, "1111111" to "First")
+        server.keyring += phone.contactsGrant()
+        server.events += phone.message("m1", LINKED_AT)
+        server.calls.clear()
+        val first = run()
+        assertEquals(listOf("m1"), ids(first))
+        assertTrue(first.moreToDo)
+        assertTrue(server.calls.none { it.startsWith("contacts") })
+        assertTrue(run().caughtUp)
+        assertEquals("First", runBlocking { db.contactName("1111111") })
     }
 
     @Test fun aSlowKeyRequestDoesNotDelayMessages(): Unit = bounded {
