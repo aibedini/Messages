@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "cd2fe16d4312bf596aa4fcdd1d8f275c",
+    "identityHash": "d938d3965a4f3794cccdc707c86e18cc",
     "entities": [
       {
         "tableName": "mirror_conversations",
@@ -367,7 +367,7 @@
       },
       {
         "tableName": "mirror_outbox",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`clientMessageId` TEXT NOT NULL, `conversationId` TEXT NOT NULL, `recipient` TEXT NOT NULL, `body` TEXT NOT NULL, `simRef` TEXT, `idempotencyKey` TEXT, `payload` TEXT, `targetAgentId` TEXT, `commandId` TEXT, `state` TEXT NOT NULL, `errorCode` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`clientMessageId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`clientMessageId` TEXT NOT NULL, `conversationId` TEXT NOT NULL, `recipient` TEXT NOT NULL, `body` TEXT NOT NULL, `simRef` TEXT, `androidThreadId` INTEGER NOT NULL DEFAULT 0, `idempotencyKey` TEXT, `payload` TEXT, `targetAgentId` TEXT, `commandId` TEXT, `state` TEXT NOT NULL, `errorCode` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`clientMessageId`))",
         "fields": [
           {
             "fieldPath": "clientMessageId",
@@ -397,6 +397,13 @@
             "fieldPath": "simRef",
             "columnName": "simRef",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "androidThreadId",
+            "columnName": "androidThreadId",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
           },
           {
             "fieldPath": "idempotencyKey",
@@ -487,7 +494,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'cd2fe16d4312bf596aa4fcdd1d8f275c')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd938d3965a4f3794cccdc707c86e18cc')"
     ]
   }
 }

@@ -1,5 +1,6 @@
 package com.autonomousone.messages.companion.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -89,6 +90,8 @@ data class MirrorOutbox(
     val recipient: String,
     val body: String,
     val simRef: String?,
+    /** The phone checks [simRef] only for a command that names its thread. */
+    @ColumnInfo(defaultValue = "0") val androidThreadId: Long,
     val idempotencyKey: String?,
     val payload: String?,
     val targetAgentId: String?,

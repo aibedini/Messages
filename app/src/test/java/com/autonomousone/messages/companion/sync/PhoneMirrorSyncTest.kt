@@ -547,6 +547,18 @@ class PhoneMirrorSyncTest {
         assertTrue("grants 0" in server.calls)
     }
 
+    @Test fun aConversationKnownFromItsMessagesKeepsTheThreadTheyName() {
+        bootstrapped()
+        server.events += phone.event(
+            "MESSAGE_CREATED",
+            org.json.JSONObject().put("messageId", "m1").put("direction", "in").put("body", "b")
+                .put("dateMs", LINKED_AT).put("address", "+989121234567").put("androidThreadId", 12),
+            messageId = "m1",
+        )
+        run()
+        assertEquals(12L, conversation()!!.androidThreadId)
+    }
+
     @Test fun aSnapshotThatKeepsExpiringStopsAfterTheRestarts(): Unit = bounded {
         grantKeys()
         repeat(150) { server.row(phone.message("m$it", LINKED_AT + it)) }

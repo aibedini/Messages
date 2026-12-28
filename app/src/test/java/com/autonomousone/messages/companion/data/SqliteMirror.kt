@@ -8,7 +8,7 @@ import java.sql.PreparedStatement
 import java.sql.ResultSet
 
 /** Real SQLite behind the DAO's interfaces; a page is one transaction, as Room makes it. */
-internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore {
+internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore, OutboxStore {
     val connection: Connection = DriverManager.getConnection("jdbc:sqlite::memory:")
     var headQueries = 0
     var lockedWalks = 0
@@ -111,6 +111,41 @@ internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore {
         "INSERT OR REPLACE INTO $table (${values.joinToString { "`${it.first}`" }}) " +
             "VALUES (${values.joinToString { ":${it.first}" }})",
         *values,
+    )
+
+    override suspend fun putOutbox(row: MirrorOutbox) = with(row) {
+        put(
+            "mirror_outbox", "clientMessageId" to clientMessageId, "conversationId" to conversationId,
+            "recipient" to recipient, "body" to body, "simRef" to simRef, "androidThreadId" to androidThreadId,
+            "idempotencyKey" to idempotencyKey, "payload" to payload, "targetAgentId" to targetAgentId,
+            "commandId" to commandId, "state" to state, "errorCode" to errorCode, "createdAt" to createdAt,
+            "updatedAt" to updatedAt,
+        )
+    }
+
+    override suspend fun outbox(clientMessageId: String) =
+        query(OUTBOX_SQL, "clientMessageId" to clientMessageId) { it.outbox() }.firstOrNull()
+
+    override suspend fun allOutbox() = query(ALL_OUTBOX_SQL) { it.outbox() }
+
+    override suspend fun deleteOutbox(clientMessageId: String) =
+        update(DELETE_OUTBOX_SQL, "clientMessageId" to clientMessageId)
+
+    override suspend fun replaceOutbox(oldClientMessageId: String, row: MirrorOutbox) {
+        transaction {
+            deleteOutbox(oldClientMessageId)
+            putOutbox(row)
+        }
+    }
+
+    override suspend fun messageByClientId(clientMessageId: String) =
+        query(MESSAGE_BY_CLIENT_ID_SQL, "clientMessageId" to clientMessageId) { it.message() }.firstOrNull()
+
+    private fun ResultSet.outbox() = MirrorOutbox(
+        getString("clientMessageId"), getString("conversationId"), getString("recipient"), getString("body"),
+        getString("simRef"), getLong("androidThreadId"), getString("idempotencyKey"), getString("payload"),
+        getString("targetAgentId"), getString("commandId"), getString("state"), getString("errorCode"),
+        getLong("createdAt"), getLong("updatedAt"),
     )
 
     private fun ResultSet.message() = MirrorMessage(

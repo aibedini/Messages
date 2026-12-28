@@ -50,6 +50,23 @@ interface MirrorSyncStore {
     suspend fun deleteMeta(key: String)
 }
 
+/** What sending through the phone needs of the mirror; [PhoneMirrorDao] implements it. */
+interface OutboxStore {
+    suspend fun conversation(conversationId: String): MirrorConversation?
+    suspend fun putConversation(row: MirrorConversation)
+    suspend fun outbox(clientMessageId: String): MirrorOutbox?
+    /** Oldest first. */
+    suspend fun allOutbox(): List<MirrorOutbox>
+    suspend fun putOutbox(row: MirrorOutbox)
+    suspend fun deleteOutbox(clientMessageId: String)
+    suspend fun replaceOutbox(oldClientMessageId: String, row: MirrorOutbox)
+    /** The synced message the phone made for this outbox row, if it has arrived. */
+    suspend fun messageByClientId(clientMessageId: String): MirrorMessage?
+    suspend fun meta(key: String): String?
+    suspend fun putMeta(row: MirrorMeta)
+    suspend fun deleteMeta(key: String)
+}
+
 /** Events that still wait for a key; [next] continues the walk and is null at the end. */
 data class LockedPage(val events: List<SyncEvent>, val next: String?)
 
@@ -176,7 +193,10 @@ object MirrorPage {
         val newest = if (MirrorProjector.removesHead(conversation, before, after)) {
             rows.newestMessage(after.conversationId)
         } else null
-        save(rows, MirrorProjector.afterMessage(event, conversation, before, after, newest))
+        var folded = MirrorProjector.afterMessage(event, conversation, before, after, newest)
+        val threadId = (payload?.opt("androidThreadId") as? Number)?.toLong() ?: 0
+        if (folded.androidThreadId == null && threadId > 0) folded = folded.copy(androidThreadId = threadId)
+        save(rows, folded)
         val first = before == null || before.direction.isEmpty()
         return id.takeIf { first && after.direction == "in" }
     }

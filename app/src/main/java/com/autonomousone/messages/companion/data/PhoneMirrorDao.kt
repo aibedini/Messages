@@ -52,6 +52,12 @@ internal const val LOCKED_META_SQL =
 internal const val DELETE_META_SQL = "DELETE FROM mirror_meta WHERE `key` = :key"
 internal const val KEY_SQL = "SELECT * FROM mirror_keys WHERE kind = :kind AND keyId = :keyId"
 
+internal const val OUTBOX_SQL = "SELECT * FROM mirror_outbox WHERE clientMessageId = :clientMessageId"
+internal const val ALL_OUTBOX_SQL = "SELECT * FROM mirror_outbox ORDER BY createdAt, clientMessageId"
+internal const val MESSAGE_BY_CLIENT_ID_SQL =
+    "SELECT * FROM mirror_messages WHERE clientMessageId = :clientMessageId AND tombstone = 0 LIMIT 1"
+internal const val DELETE_OUTBOX_SQL = "DELETE FROM mirror_outbox WHERE clientMessageId = :clientMessageId"
+
 internal const val DELETE_MESSAGES_SQL = "DELETE FROM mirror_messages"
 internal const val DELETE_CONVERSATIONS_SQL = "DELETE FROM mirror_conversations"
 internal const val DELETE_LOCKED_META_SQL = "DELETE FROM mirror_meta WHERE `key` LIKE 'locked:%'"
@@ -62,7 +68,7 @@ internal fun likePattern(query: String): String =
     "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 @Dao
-abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows, MirrorSyncStore {
+abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows, MirrorSyncStore, OutboxStore {
 
     // ── what the screens read ────────────────────────────────────────────
 
@@ -192,22 +198,28 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows, MirrorSyncStore {
     // ── outbox ───────────────────────────────────────────────────────────
 
     @Upsert
-    abstract suspend fun putOutbox(row: MirrorOutbox)
+    abstract override suspend fun putOutbox(row: MirrorOutbox)
 
-    @Query("SELECT * FROM mirror_outbox WHERE clientMessageId = :clientMessageId")
-    abstract suspend fun outbox(clientMessageId: String): MirrorOutbox?
+    @Query(OUTBOX_SQL)
+    abstract override suspend fun outbox(clientMessageId: String): MirrorOutbox?
 
-    @Query("SELECT * FROM mirror_outbox ORDER BY createdAt, clientMessageId")
-    abstract suspend fun allOutbox(): List<MirrorOutbox>
+    @Query(ALL_OUTBOX_SQL)
+    abstract override suspend fun allOutbox(): List<MirrorOutbox>
 
     @Query("SELECT * FROM mirror_outbox WHERE conversationId = :conversationId ORDER BY createdAt, clientMessageId")
     abstract fun observeOutbox(conversationId: String): Flow<List<MirrorOutbox>>
 
-    @Query("SELECT * FROM mirror_messages WHERE clientMessageId = :clientMessageId AND tombstone = 0 LIMIT 1")
-    abstract suspend fun messageByClientId(clientMessageId: String): MirrorMessage?
+    @Query(MESSAGE_BY_CLIENT_ID_SQL)
+    abstract override suspend fun messageByClientId(clientMessageId: String): MirrorMessage?
 
-    @Query("DELETE FROM mirror_outbox WHERE clientMessageId = :clientMessageId")
-    abstract suspend fun deleteOutbox(clientMessageId: String)
+    @Query(DELETE_OUTBOX_SQL)
+    abstract override suspend fun deleteOutbox(clientMessageId: String)
+
+    @Transaction
+    override suspend fun replaceOutbox(oldClientMessageId: String, row: MirrorOutbox) {
+        deleteOutbox(oldClientMessageId)
+        putOutbox(row)
+    }
 
     // ── deletes ──────────────────────────────────────────────────────────
 

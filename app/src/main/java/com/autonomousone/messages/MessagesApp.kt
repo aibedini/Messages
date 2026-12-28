@@ -16,10 +16,12 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.work.ExistingWorkPolicy
 import com.autonomousone.messages.classification.SpamHeuristicRescan
 import com.autonomousone.messages.companion.CompanionState
 import com.autonomousone.messages.companion.CompanionUnlinker
 import com.autonomousone.messages.companion.LinkStatus
+import com.autonomousone.messages.companion.send.OutboxWorker
 import com.autonomousone.messages.diagnostics.DebugFrameMetrics
 import com.autonomousone.messages.diagnostics.DebugStrictMode
 import com.autonomousone.messages.diagnostics.DiagnosticsPreferences
@@ -58,6 +60,10 @@ class MessagesApp : Application() {
         // First: it publishes the link flag that the gateway and sync guards read.
         if (CompanionState.get(this).status.value == LinkStatus.UNLINKING) {
             diagnosticsScope.launch { runCatching { CompanionUnlinker.get(this@MessagesApp).resume() } }
+        }
+        // A message saved just before a process death may have no work queued for it.
+        if (CompanionState.get(this).isLinked) {
+            OutboxWorker.enqueue(this, ExistingWorkPolicy.KEEP)
         }
         DiagnosticLog.initialize(this)
         com.autonomousone.messages.evechat.EveChatSession.get(this).install()
