@@ -116,8 +116,17 @@ class PhoneLineSender(
             createdAt = now, updatedAt = now,
         )
         barrier.commit(session.deviceId) { store.putOutbox(row) }
-        onQueued()
+        arrangeFlush()
         return SendAdmission.Queued(row.clientMessageId)
+    }
+
+    /** The row is written by now and every later pass finds it: failing here must not undo that. */
+    private fun arrangeFlush() {
+        try {
+            onQueued()
+        } catch (e: Exception) {
+            // Reporting a failure would give the text back, and it would be sent twice.
+        }
     }
 
     // ── what the user does with a row ────────────────────────────────────
@@ -127,12 +136,7 @@ class PhoneLineSender(
      * [confirmed] is the user's answer for [CanRetry.AFTER_CONFIRMATION].
      */
     suspend fun retry(clientMessageId: String, confirmed: Boolean = false): Boolean = onRow(clientMessageId) { row ->
-        val allowed = when (SendStatus.of(row, SendMatch.exact(row, candidates(row))).canRetry) {
-            CanRetry.YES -> true
-            CanRetry.AFTER_CONFIRMATION -> confirmed
-            CanRetry.NO -> false
-        }
-        if (!allowed) return@onRow false
+        if (!mayRetry(row, confirmed)) return@onRow false
         val now = clock()
         store.replaceOutbox(
             clientMessageId,
@@ -142,14 +146,33 @@ class PhoneLineSender(
             ),
         )
         true
-    }.also { if (it) onQueued() }
+    }.also { if (it) arrangeFlush() }
 
-    /** The row's text, when fresh news from the phone no longer lists the SIM it names. */
-    suspend fun bodyOfGoneSim(clientMessageId: String): String? = withContext(Dispatchers.IO) {
-        val row = store.outbox(clientMessageId) ?: return@withContext null
-        val simRef = row.simRef ?: return@withContext null
-        row.body.takeIf { LineRouting.knownInactive(lines(true), simRef) }
-    }
+    /**
+     * The text of a row that could be retried but whose SIM, by fresh news from the phone, is no
+     * longer in it; [remove] takes the row away with it. Null when a retry is the thing to do.
+     * Throws when the store does.
+     */
+    suspend fun takeFromGoneSim(clientMessageId: String, confirmed: Boolean, remove: Boolean): String? =
+        withContext(Dispatchers.IO) {
+            val session = openSession() ?: return@withContext null
+            val simRef = store.outbox(clientMessageId)?.simRef ?: return@withContext null
+            if (!LineRouting.knownInactive(lines(true), simRef)) return@withContext null
+            var body: String? = null
+            barrier.commit(session.deviceId) {
+                val row = store.outbox(clientMessageId)?.takeIf { mayRetry(it, confirmed) } ?: return@commit
+                if (remove) store.deleteOutbox(clientMessageId)
+                body = row.body
+            }
+            body
+        }
+
+    private suspend fun mayRetry(row: MirrorOutbox, confirmed: Boolean): Boolean =
+        when (SendStatus.of(row, SendMatch.exact(row, candidates(row))).canRetry) {
+            CanRetry.YES -> true
+            CanRetry.AFTER_CONFIRMATION -> confirmed
+            CanRetry.NO -> false
+        }
 
     /** Removes a row, unless it could still be sent after being removed (false then). */
     suspend fun discard(clientMessageId: String): Boolean = onRow(clientMessageId) { row ->

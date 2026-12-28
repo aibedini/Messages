@@ -13,6 +13,7 @@ import com.autonomousone.messages.companion.send.PhoneLinesState
 import com.autonomousone.messages.companion.send.SendAdmission
 import com.autonomousone.messages.companion.send.SendRejection
 import com.autonomousone.messages.companion.sync.SyncUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,12 +23,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What one phone thread needs from the rest of the app. */
 interface PhoneThreadSource {
@@ -50,8 +53,8 @@ interface PhoneThreadSource {
     suspend fun retry(clientMessageId: String, confirmed: Boolean): Boolean
     suspend fun discard(clientMessageId: String): Boolean
 
-    /** The row's text when the SIM it names has left the phone, else null. */
-    suspend fun bodyOfGoneSim(clientMessageId: String): String?
+    /** As `PhoneLineSender.takeFromGoneSim`. */
+    suspend fun takeFromGoneSim(clientMessageId: String, confirmed: Boolean, remove: Boolean): String?
     suspend fun markRead()
     suspend fun refresh()
 
@@ -112,8 +115,6 @@ class PhoneThreadViewModel(
         val tablet: TabletSms = TabletSms.NO_SMS,
         val askHandOff: Boolean = false,
         val askResend: String? = null,
-        val failed: Boolean = false,
-        val simGone: Boolean = false,
     )
 
     private class History(val items: List<ThreadItem>, val count: Int, val limit: Int)
@@ -161,16 +162,15 @@ class PhoneThreadViewModel(
             banner = bannerOf(sync, lines),
             askHandOff = choice.askHandOff,
             askResend = choice.askResend,
-            failed = choice.failed,
-            simGone = choice.simGone,
+            failed = composing.failed,
+            simGone = composing.simGone,
             sentId = composing.sentId,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), PhoneThreadState())
 
     fun onDraftChange(text: String) {
         draft = text
-        compose.state.update { it.copy(draft = text, rejection = null) }
-        choices.update { it.copy(failed = false, simGone = false) }
+        compose.state.update { it.copy(draft = text, rejection = null, failed = false, simGone = false) }
     }
 
     fun loadOlder() {
@@ -188,15 +188,16 @@ class PhoneThreadViewModel(
     }
 
     fun markRead() {
-        source.durable.launch { source.markRead() }
+        // Unread stays unread if it fails; the next look at the thread tries again.
+        source.durable.launch { orNull { source.markRead() } }
     }
 
     fun pick(target: LineTarget) {
         if (target == LineTarget.Tablet) {
             choices.update { it.copy(askHandOff = true) }
         } else {
-            compose.state.update { it.copy(rejection = null) }
-            choices.update { it.copy(pickedSim = (target as? LineTarget.PhoneSim)?.simRef, simGone = false) }
+            compose.state.update { it.copy(rejection = null, simGone = false) }
+            choices.update { it.copy(pickedSim = (target as? LineTarget.PhoneSim)?.simRef) }
         }
     }
 
@@ -211,11 +212,12 @@ class PhoneThreadViewModel(
         source.durable.launch {
             var route: String? = null
             try {
-                route = source.handOff(to, handed)
+                route = orNull { source.handOff(to, handed) }
             } finally {
                 settle(handed.takeIf { route == null })
             }
-            route?.let { compose.routes.emit(it) }
+            val opened = route
+            if (opened == null) compose.state.update { it.copy(failed = true) } else compose.routes.emit(opened)
         }
     }
 
@@ -229,14 +231,14 @@ class PhoneThreadViewModel(
         val text = draft
         if (compose.state.value.inFlight || text.isBlank() || !current.replyable || current.block != null) return
         take()
-        choices.update { it.copy(failed = false, simGone = false) }
         source.durable.launch {
             var queued: String? = null
             var rejection = SendRejection.STORAGE
             try {
-                when (val result = source.send(text, current.selected.choice())) {
+                when (val result = orNull { source.send(text, current.selected.choice()) }) {
                     is SendAdmission.Queued -> queued = result.clientMessageId
                     is SendAdmission.Rejected -> rejection = result.reason
+                    null -> Unit
                 }
             } finally {
                 settle(text.takeIf { queued == null }, rejection.takeIf { queued == null }, queued)
@@ -248,7 +250,7 @@ class PhoneThreadViewModel(
     private fun take(): String {
         val text = draft
         draft = ""
-        compose.state.update { it.copy(draft = "", inFlight = true, rejection = null) }
+        compose.state.update { it.copy(draft = "", inFlight = true, rejection = null, failed = false, simGone = false) }
         return text
     }
 
@@ -282,32 +284,60 @@ class PhoneThreadViewModel(
     }
 
     private fun resend(id: String, confirmed: Boolean) = act(id) {
-        val body = source.bodyOfGoneSim(id) ?: return@act source.retry(id, confirmed)
         // The same SIM would only fail again. Typed text is not overwritten: then the row stays.
         val free = compose.state.value.let { it.draft.isEmpty() && !it.inFlight }
-        val removed = !free || source.discard(id)
-        if (free && removed) onDraftChange(body)
-        choices.update { it.copy(simGone = removed) }
-        removed
+        val body = source.takeFromGoneSim(id, confirmed, remove = free)
+            ?: return@act source.retry(id, confirmed)
+        compose.state.update {
+            // Merged here: something may have been typed, or another row returned, meanwhile.
+            val draft = when {
+                !free -> it.draft
+                it.draft.isEmpty() -> body
+                else -> body + "\n" + it.draft
+            }
+            it.copy(draft = draft, simGone = true)
+        }
+        draft = compose.state.value.draft
+        free
     }
 
     fun delete(clientMessageId: String) = act(clientMessageId) { source.discard(clientMessageId) }
 
-    /** One action per row at a time; a second tap meanwhile is not a failure. */
+    /**
+     * One action per row at a time; a second tap meanwhile is ignored. [action] answers whether it
+     * changed the row, and the row stays busy until that can be seen.
+     */
     private fun act(id: String, action: suspend () -> Boolean) {
         if (!compose.busyRows.add(id)) return
-        choices.update { it.copy(failed = false, simGone = false) }
+        compose.state.update { it.copy(failed = false, simGone = false) }
         source.durable.launch {
             try {
-                if (!action()) choices.update { it.copy(failed = true) }
+                val changed = orNull { action() }
+                if (changed == true) {
+                    withTimeoutOrNull(SEEN_MS) { source.outbox().first { rows -> rows.none { it.clientMessageId == id } } }
+                } else if (changed == null || !compose.state.value.simGone) {
+                    // Refused because the row is already gone is not a failure.
+                    val there = orNull { source.outbox().first().any { it.clientMessageId == id } } ?: true
+                    if (there) compose.state.update { it.copy(failed = true) }
+                }
             } finally {
                 compose.busyRows.remove(id)
             }
         }
     }
 
+    /** Nothing that fails here may end the app: it outlives the screen that asked. */
+    private suspend fun <T> orNull(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
     companion object {
         const val PAGE = 50
+        private const val SEEN_MS = 10_000L
         private const val STOP_AFTER_MS = 5_000L
     }
 }

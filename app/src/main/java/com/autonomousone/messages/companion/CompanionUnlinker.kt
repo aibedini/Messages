@@ -2,6 +2,7 @@ package com.autonomousone.messages.companion
 
 import android.content.Context
 import com.autonomousone.messages.companion.ui.PhoneDrafts
+import com.autonomousone.messages.companion.ui.PhoneSpaceStore
 import com.autonomousone.messages.companion.crypto.AndroidCompanionKeys
 import com.autonomousone.messages.companion.crypto.CompanionKeys
 import com.autonomousone.messages.companion.data.PhoneMirrorDatabase
@@ -84,6 +85,7 @@ class CompanionUnlinker(
                 // Under the barrier, so nothing is posted after this.
                 wipeMirror = {
                     runCatching { PhoneMessageNotifier(app).cancelAll() }
+                    PhoneSpaceStore.get(app).clear()
                     PhoneMirrorDatabase.get(app).erase()
                 },
                 api = { origin, token -> CompanionApi(origin, token) },

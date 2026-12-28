@@ -18,6 +18,12 @@ class PhoneSpaceStore private constructor(private val prefs: SharedPreferences) 
         prefs.edit { putString(KEY, space.name) }
     }
 
+    /** A new link opens on the phone's tab, whatever the old one was left on. */
+    fun clear() {
+        mutable.value = Space.remembered(null)
+        prefs.edit().remove(KEY).apply()
+    }
+
     companion object {
         private const val KEY = "space"
 

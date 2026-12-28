@@ -80,7 +80,9 @@ private class FakeThread : PhoneThreadSource {
     val queued = mutableListOf<String>()
     var reads = 0
     var accepts = true
-    override fun outbox() = MutableStateFlow(emptyList<MirrorOutbox>())
+    val rows = MutableStateFlow(emptyList<MirrorOutbox>())
+    override fun outbox() = rows
+    var broken = false
     override val lines = MutableStateFlow(ONLINE)
     override val sync = MutableStateFlow(SyncUiState())
     override val compose = PhoneCompose()
@@ -89,11 +91,18 @@ private class FakeThread : PhoneThreadSource {
     var goneSim: String? = null
     var gate = CompletableDeferred(Unit)
     val discarded = mutableListOf<String>()
-    override suspend fun bodyOfGoneSim(clientMessageId: String) = goneSim
+    override suspend fun takeFromGoneSim(clientMessageId: String, confirmed: Boolean, remove: Boolean): String? {
+        check(!broken)
+        val body = goneSim?.let { if (clientMessageId == "1") it else it + clientMessageId } ?: return null
+        if (remove) discarded += clientMessageId
+        gate.await()
+        return body
+    }
     override suspend fun canSend() = granted
     override suspend fun tabletSms() = tablet
     override suspend fun send(body: String, line: LineChoice): SendAdmission {
         sent += body to line
+        check(!broken)
         return answer.await().also { if (it is SendAdmission.Queued) queued += body }
     }
     override suspend fun retry(clientMessageId: String, confirmed: Boolean) =
@@ -113,6 +122,7 @@ private class FakeThread : PhoneThreadSource {
         "conversation/0".also {
             handed += listOf(address, text)
             handOffAnswer.await()
+            check(!broken)
         }
 }
 
@@ -317,6 +327,89 @@ class PhoneViewModelsTest {
     }
 
     @Test
+    fun textTypedWhileARowIsTakenBackIsKept() = runTest(dispatcher) {
+        val source = FakeThread().apply {
+            goneSim = "hello"
+            gate = CompletableDeferred()
+        }
+        val model = thread(source)
+        model.retry("1", needsConfirmation = false)
+        runCurrent()
+        model.onDraftChange("typed")
+        source.gate.complete(Unit)
+        runCurrent()
+        assertEquals("hello\ntyped", model.draft)
+    }
+
+    @Test
+    fun twoRowsTakenBackTogetherLoseNothing() = runTest(dispatcher) {
+        val source = FakeThread().apply {
+            goneSim = "hello"
+            gate = CompletableDeferred()
+        }
+        val model = thread(source)
+        model.retry("1", needsConfirmation = false)
+        model.retry("2", needsConfirmation = false)
+        runCurrent()
+        source.gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("1", "2"), source.discarded)
+        assertEquals(setOf("hello", "hello2"), model.draft.split("\n").toSet())
+    }
+
+    @Test
+    fun whatThrowsIsSaidAndTheTextIsKept() = runTest(dispatcher) {
+        val source = FakeThread().apply { broken = true }
+        val model = thread(source)
+        model.onDraftChange("hi")
+        model.send()
+        runCurrent()
+        assertEquals("hi", model.draft)
+        assertEquals(SendRejection.STORAGE, model.state.value.rejection)
+        model.pick(LineTarget.Tablet)
+        runCurrent()
+        model.confirmHandOff()
+        runCurrent()
+        assertEquals("hi", model.draft)
+        assertTrue(model.state.value.failed)
+        assertFalse(model.state.value.sending)
+        model.onDraftChange("")
+        source.rows.value = listOf(MirrorOutbox("1", "c", "+989120000000", "b", null, 3, null, null, null, null, "FAILED", null, 1, 1))
+        model.retry("1", needsConfirmation = false)
+        runCurrent()
+        assertTrue(model.state.value.failed)
+    }
+
+    @Test
+    fun aRowStaysBusyUntilItsChangeIsSeen() = runTest(dispatcher) {
+        val source = FakeThread()
+        source.rows.value = listOf(MirrorOutbox("1", "c", "+989120000000", "b", null, 3, null, null, null, null, "FAILED", null, 1, 1))
+        val model = thread(source)
+        model.retry("1", needsConfirmation = false)
+        runCurrent()
+        source.accepts = false
+        model.retry("1", needsConfirmation = false)
+        runCurrent()
+        assertEquals(1, source.retried.size)
+        source.rows.value = emptyList()
+        runCurrent()
+        model.retry("1", needsConfirmation = false)
+        runCurrent()
+        assertEquals("released", 2, source.retried.size)
+        assertFalse("a row that is gone did not fail", model.state.value.failed)
+    }
+
+    @Test
+    fun aReopenedThreadStillSaysWhatHappened() = runTest(dispatcher) {
+        val source = FakeThread().apply { goneSim = "hello" }
+        val first = thread(source)
+        first.retry("1", needsConfirmation = false)
+        runCurrent()
+        first.viewModelScope.cancel()
+        assertTrue(thread(source).state.value.simGone)
+    }
+
+    @Test
     fun searchResultsSayWhichQueryTheyAnswer() = runTest(dispatcher) {
         val model = list(FakeList())
         assertNull(model.state.value.resultsFor)
@@ -354,6 +447,7 @@ class PhoneViewModelsTest {
     @Test
     fun aRefusedRetryOrDeleteIsSaid() = runTest(dispatcher) {
         val source = FakeThread().apply { accepts = false }
+        source.rows.value = listOf(MirrorOutbox("1", "c", "+989120000000", "b", null, 3, null, null, null, null, "FAILED", null, 1, 1))
         val model = thread(source)
         model.delete("1")
         runCurrent()

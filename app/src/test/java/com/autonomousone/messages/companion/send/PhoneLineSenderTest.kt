@@ -42,6 +42,7 @@ class PhoneLineSenderTest {
     private var lines = linesState()
     private val revoked = mutableListOf<String>()
     private var queued = 0
+    private var queueingFails = false
     private var ids = 0
 
     private fun engine() = PhoneLineSender(
@@ -52,7 +53,7 @@ class PhoneLineSenderTest {
             if (state.isLinked) SendSession(CryptoFixtures.DEVICE, server, canSend, canMarkRead) else null
         },
         onRevoked = { revoked += it },
-        onQueued = { queued++ },
+        onQueued = { check(!queueingFails); queued++ },
         clock = { clock },
         newId = { "id-${++ids}" },
     )
@@ -184,15 +185,30 @@ class PhoneLineSenderTest {
     }
 
     @Test fun aSimThatLeftThePhoneIsKnownBeforeARetry() {
-        val named = queue(line = LineChoice.Sim(SIM_A))
-        val default = queue("plain")
-        fun gone(id: String) = runBlocking { sender.bodyOfGoneSim(id) }
+        fun failed(id: String) = id.also {
+            runBlocking { db.putOutbox(row(it)!!.copy(state = OutboxState.FAILED, errorCode = "SMS_SEND_FAILED")) }
+        }
+        val waiting = queue(line = LineChoice.Sim(SIM_A))
+        val named = failed(queue(line = LineChoice.Sim(SIM_A)))
+        val default = failed(queue("plain"))
+        fun gone(id: String, remove: Boolean = false) =
+            runBlocking { sender.takeFromGoneSim(id, confirmed = false, remove = remove) }
         assertEquals(null, gone(named))
         lines = linesState(Freshness.STALE).copy(lines = emptyList())
         assertEquals("old news proves nothing", null, gone(named))
         lines = linesState().copy(lines = listOf(PhoneLine(SIM_B, 1, "two", "B", true)))
+        assertEquals("a row that cannot be retried stays", null, gone(waiting, remove = true))
+        assertEquals(null, gone(default, remove = true))
         assertEquals("hello", gone(named))
-        assertEquals(null, gone(default))
+        assertTrue(row(named) != null)
+        assertEquals("hello", gone(named, remove = true))
+        assertEquals(null, row(named))
+    }
+
+    @Test fun aRowThatIsWrittenIsReportedQueuedEvenIfArrangingTheFlushFails() {
+        queueingFails = true
+        assertTrue(send() is SendAdmission.Queued)
+        assertEquals(1, rows().size)
     }
 
     @Test fun recipientsThatCannotBeRepliedToAreRejected() {

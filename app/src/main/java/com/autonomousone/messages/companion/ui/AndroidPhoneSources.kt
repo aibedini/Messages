@@ -91,8 +91,8 @@ class AndroidPhoneThreadSource(context: Context, private val conversationId: Str
 
     override suspend fun discard(clientMessageId: String) = PhoneLineSender.get(app).discard(clientMessageId)
 
-    override suspend fun bodyOfGoneSim(clientMessageId: String) =
-        PhoneLineSender.get(app).bodyOfGoneSim(clientMessageId)
+    override suspend fun takeFromGoneSim(clientMessageId: String, confirmed: Boolean, remove: Boolean) =
+        PhoneLineSender.get(app).takeFromGoneSim(clientMessageId, confirmed, remove)
 
     override suspend fun markRead() = PhoneLineSender.get(app).markRead(conversationId)
 

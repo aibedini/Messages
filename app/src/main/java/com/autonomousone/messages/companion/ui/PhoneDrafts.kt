@@ -12,6 +12,10 @@ data class Composing(
     /** A send or a hand-off is on its way: its text has left the composer and nothing else starts. */
     val inFlight: Boolean = false,
     val rejection: SendRejection? = null,
+    /** A retry, delete or hand-off did not work. */
+    val failed: Boolean = false,
+    /** A retry named a SIM that has left the phone: another line has to be chosen. */
+    val simGone: Boolean = false,
     /** The row of the last message queued, so that the view can show it. */
     val sentId: String? = null,
 )
