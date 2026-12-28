@@ -189,6 +189,27 @@ fun SettingsScreen(
             }
 
             SectionCard(title = stringResource(R.string.settings_section_messaging)) {
+                // Under "Linked devices" on a phone: that is the list a phone owner looks for.
+                if (smsCapable) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { navController.navigate(Screen.LinkedDevices.route) },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("Linked devices", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Pair a browser or tablet by scanning its QR code",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text("›", style = MaterialTheme.typography.titleLarge)
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -217,24 +238,6 @@ fun SettingsScreen(
                     )
                 }
                 if (smsCapable) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { navController.navigate(Screen.LinkedDevices.route) },
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Linked devices", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                "Pair a browser or tablet by scanning its QR code",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text("›", style = MaterialTheme.typography.titleLarge)
-                    }
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         modifier = Modifier
