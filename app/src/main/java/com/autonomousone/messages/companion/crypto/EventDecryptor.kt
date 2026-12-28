@@ -9,6 +9,10 @@ import org.json.JSONObject
  *
  * [Decrypted.Locked] means "try again once more keys have arrived"; [Decrypted.Invalid] means the
  * event itself cannot be trusted. Keys from [keys] are read, never zeroed here.
+ *
+ * An [Decrypted.Invalid] caused by a version this build does not support (schema, encoding, or a
+ * content type's crypto version, see [EventCryptoPolicy.contentVersions]) is not a bad event: the
+ * caller must stop the page before the cursor moves, so an updated app can still read it.
  */
 class EventDecryptor(private val keys: ContentKeyLookup) {
 

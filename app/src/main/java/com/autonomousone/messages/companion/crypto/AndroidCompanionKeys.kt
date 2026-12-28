@@ -5,9 +5,20 @@ import com.autonomousone.messages.utils.SecureStore
 
 /**
  * [SoftwareCompanionKeys] kept through [SecureStore], in a preferences file of their own, apart from
- * the gateway's `DeviceIdentity` keys. Touches the Keystore: call off the main thread.
+ * the gateway's `DeviceIdentity` keys. One instance per process ([get]), so there is one identity and
+ * [wipe] holds everywhere. Touches the Keystore: call off the main thread.
  */
-class AndroidCompanionKeys(context: Context) : SoftwareCompanionKeys(PreferencesRows(context.applicationContext))
+class AndroidCompanionKeys private constructor(context: Context) :
+    SoftwareCompanionKeys(PreferencesRows(context)) {
+
+    companion object {
+        @Volatile private var instance: AndroidCompanionKeys? = null
+
+        fun get(context: Context): AndroidCompanionKeys = instance ?: synchronized(this) {
+            instance ?: AndroidCompanionKeys(context.applicationContext).also { instance = it }
+        }
+    }
+}
 
 private class PreferencesRows(private val context: Context) : KeyStoreRows {
     private val prefs by lazy { context.getSharedPreferences("companion_keys", Context.MODE_PRIVATE) }
@@ -29,6 +40,7 @@ private class PreferencesRows(private val context: Context) : KeyStoreRows {
     }
 
     override fun clear() {
+        prefs.all.values.forEach { SecureStore.forget(it as String) }
         check(prefs.edit().clear().commit()) { "Device keys could not be removed" }
     }
 }

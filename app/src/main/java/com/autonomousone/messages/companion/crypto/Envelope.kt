@@ -2,6 +2,7 @@ package com.autonomousone.messages.companion.crypto
 
 import com.autonomousone.messages.security.MessageCrypto
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
@@ -23,13 +24,18 @@ internal fun JSONObject.safeInteger(key: String): Long? {
     return whole.takeIf { it in 0..MAX_SAFE_INTEGER && value.toDouble() == it.toDouble() }
 }
 
-/** Strict UTF-8, then a JSON object. */
-internal fun jsonObject(bytes: ByteArray): JSONObject = JSONObject(
-    Charsets.UTF_8.newDecoder()
-        .onMalformedInput(CodingErrorAction.REPORT)
-        .onUnmappableCharacter(CodingErrorAction.REPORT)
-        .decode(ByteBuffer.wrap(bytes)).toString()
-)
+/** Strict UTF-8, then exactly one JSON object with nothing after it. */
+internal fun jsonObject(bytes: ByteArray): JSONObject {
+    val tokens = JSONTokener(
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes)).toString()
+    )
+    val value = tokens.nextValue() as? JSONObject ?: throw Rejected("Not a JSON object")
+    ensure(tokens.nextClean() == '\u0000' && !tokens.more(), "Trailing content")
+    return value
+}
 
 /** The event's envelope, only if its version, encoding and conversation agree with the event. */
 internal fun envelope(event: SyncEvent): JSONObject {

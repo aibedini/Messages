@@ -17,9 +17,11 @@ import java.security.PublicKey
 /**
  * Verifies and unwraps the content keys the phone grants this device (port of `receiveKeyGrantPage`
  * in messageCrypto.ts). The pinned trust root's signature is checked before HPKE decapsulation, so the
- * server cannot invent a grant. [privateKey] stays the caller's to zero.
+ * server cannot invent a grant. [deviceId] is this tablet's own, and [privateKey] stays the caller's
+ * to zero.
  */
 class GrantOpener(
+    private val deviceId: String,
     private val privateKey: ByteArray,
     private val publicPoint: ByteArray,
     private val pinned: PinnedPrimary,
@@ -43,10 +45,12 @@ class GrantOpener(
         val conversation = (event.type == "KEY_GRANT" || event.type == "CONTACTS_KEY_GRANT") &&
             kind == "key-grant" && event.cryptoVersion == 1
         ensure(keyring || history || conversation, "Not a key grant")
-        if (o.opt("deviceId") != pinned.deviceId) return GrantResult.ForOtherDevice
+        if (o.opt("deviceId") != deviceId) return GrantResult.ForOtherDevice
         val trustRoot = root
-        if (trustRoot == null || pinned.encryptionPublicKeyB64 != MessageCrypto.b64(publicPoint)) {
-            return GrantResult.Invalid("Pair again to verify the primary trust root")
+        if (trustRoot == null || pinned.deviceId != deviceId ||
+            pinned.encryptionPublicKeyB64 != MessageCrypto.b64(publicPoint)
+        ) {
+            return GrantResult.Invalid(PIN_UNUSABLE)
         }
         return when {
             history -> history(o, trustRoot)
@@ -118,13 +122,16 @@ class GrantOpener(
         return GrantResult.Installed(ContentKey(kind, keyId, scope, raw))
     }
 
-    internal companion object {
+    companion object {
+        /** [GrantResult.Invalid.reason] when the pinned record, not the grant, is at fault. */
+        const val PIN_UNUSABLE = "Pair again to verify the primary trust root"
+
         /** 65-byte encapsulated point, 32-byte key, 16-byte tag. */
         private const val WRAPPED_LENGTH = 113
         private const val HISTORY_DOMAIN = "READ_MESSAGES"
 
         /** RFC 9180 open, the counterpart of [MessageCrypto.wrapForDevice]. */
-        fun hpkeOpen(privateKey: ByteArray, publicPoint: ByteArray, wrapped: ByteArray, info: ByteArray): ByteArray {
+        internal fun hpkeOpen(privateKey: ByteArray, publicPoint: ByteArray, wrapped: ByteArray, info: ByteArray): ByteArray {
             require(privateKey.size == 32 && publicPoint.size == 65)
             HybridConfig.register()
             val params = HpkeParams.newBuilder().setKem(HpkeKem.DHKEM_P256_HKDF_SHA256)

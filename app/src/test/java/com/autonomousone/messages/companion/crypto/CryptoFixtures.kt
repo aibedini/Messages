@@ -39,16 +39,21 @@ internal object CryptoFixtures {
         val encryptionB64 = MessageCrypto.b64(point(encryption))
         fun pinned(trustSequence: Long = 7) =
             PinnedPrimary(DEVICE, spkiB64(root), ORIGIN, trustSequence, TRANSCRIPT, encryptionB64)
-        fun opener(pinned: PinnedPrimary = pinned()) = GrantOpener(scalar(encryption), point(encryption), pinned)
+        fun opener(pinned: PinnedPrimary = pinned()) = GrantOpener(DEVICE, scalar(encryption), point(encryption), pinned)
 
         private fun wrapped(raw: ByteArray, info: ByteArray) =
             MessageCrypto.b64(MessageCrypto.wrapForDevice(point(encryption), raw, info))
 
-        fun keyring(raw: ByteArray, keyId: String = "key-1", domain: String = "READ_MESSAGES"): SyncEvent {
-            val fields = arrayOf(keyId, domain, DEVICE, "3")
+        fun keyring(
+            raw: ByteArray,
+            keyId: String = "key-1",
+            domain: String = "READ_MESSAGES",
+            generation: Int = 3,
+        ): SyncEvent {
+            val fields = arrayOf(keyId, domain, DEVICE, generation.toString())
             val w = wrapped(raw, MessageCrypto.binding("GMweb-account-key-v2", *fields))
             return event("KEYRING_ENTRY", 2, JSONObject().put("v", 2).put("kind", "keyring-entry")
-                .put("keyId", keyId).put("domain", domain).put("deviceId", DEVICE).put("generation", 3)
+                .put("keyId", keyId).put("domain", domain).put("deviceId", DEVICE).put("generation", generation)
                 .put("wrappedKey", w)
                 .put("rootSignature", sign(root, MessageCrypto.binding("GMweb-account-key-signature-v2", *fields, w))))
         }
@@ -69,12 +74,17 @@ internal object CryptoFixtures {
                 .put("rootSignature", sign(root, MessageCrypto.binding("GMweb-history-key-signature-v3", *fields, w))))
         }
 
-        fun conversationGrant(raw: ByteArray, conversation: String = "conv-1", type: String = "KEY_GRANT"): SyncEvent {
-            val fields = arrayOf("epoch-1", conversation, DEVICE, "", "0")
+        fun conversationGrant(
+            raw: ByteArray,
+            conversation: String = "conv-1",
+            type: String = "KEY_GRANT",
+            historyFloor: Int = 0,
+        ): SyncEvent {
+            val fields = arrayOf("epoch-1", conversation, DEVICE, "", historyFloor.toString())
             val w = wrapped(raw, MessageCrypto.binding("GMweb-CKE-v1", *fields))
             return event(type, 1, JSONObject().put("v", 1).put("kind", "key-grant").put("epochId", "epoch-1")
                 .put("conversationId", conversation).put("deviceId", DEVICE).put("category", "")
-                .put("historyFloor", 0).put("wrappedCke", w)
+                .put("historyFloor", historyFloor).put("wrappedCke", w)
                 .put("rootSignature", sign(root, MessageCrypto.binding("GMweb-CKE-signature-v1", *fields, w))))
         }
     }

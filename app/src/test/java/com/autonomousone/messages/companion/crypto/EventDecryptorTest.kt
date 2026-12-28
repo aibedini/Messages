@@ -3,6 +3,7 @@ package com.autonomousone.messages.companion.crypto
 import com.autonomousone.messages.companion.crypto.CryptoFixtures.editEnvelope
 import com.autonomousone.messages.companion.crypto.CryptoFixtures.tamper
 import com.autonomousone.messages.security.MessageCrypto
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -76,6 +77,29 @@ class EventDecryptorTest {
             assertInvalid(decryptor().decrypt(event.copy(schemaVersion = 2)))
             assertInvalid(decryptor().decrypt(event.editEnvelope { it.put("kind", "other") }))
         }
+    }
+
+    /** The event is untouched, so the AEAD still authenticates: only the envelope's claim is wrong. */
+    @Test fun envelopeMustNameTheSameEventAndType() {
+        for (event in listOf(v1(), v2(), v3())) {
+            assertInvalid(decryptor().decrypt(event.editEnvelope { it.put("eventId", "event-2") }))
+            assertInvalid(decryptor().decrypt(event.editEnvelope { it.put("type", "MESSAGE_UPDATED") }))
+        }
+    }
+
+    @Test fun v3WithAnotherDomainSealedInItsBindingsIsRejected() {
+        val fields = arrayOf("history-1", "key-1", "READ_OTP", "event-1", "MESSAGE_CREATED", "conv-1")
+        val dek = MessageCrypto.randomKey()
+        val body = MessageCrypto.seal(dek, payload, MessageCrypto.binding("GMweb-message-v3", *fields))
+        val wrap = MessageCrypto.seal(history, dek, MessageCrypto.binding("GMweb-history-DEK-v3", *fields))
+        val event = CryptoFixtures.event("MESSAGE_CREATED", 3, JSONObject()
+            .put("v", 3).put("kind", "message").put("historyKeyId", "history-1").put("liveKeyId", "key-1")
+            .put("domain", "READ_OTP").put("eventId", "event-1").put("type", "MESSAGE_CREATED")
+            .put("conversationId", "conv-1")
+            .put("iv", MessageCrypto.b64(body.iv)).put("ciphertext", MessageCrypto.b64(body.ciphertext))
+            .put("historyWrapIv", MessageCrypto.b64(wrap.iv))
+            .put("historyWrappedDek", MessageCrypto.b64(wrap.ciphertext)))
+        assertInvalid(decryptor().decrypt(event))
     }
 
     @Test fun tamperedBytesNeverDecrypt() {

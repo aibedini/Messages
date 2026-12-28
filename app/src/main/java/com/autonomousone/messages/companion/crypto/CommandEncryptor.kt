@@ -32,8 +32,11 @@ object CommandEncryptor {
                 generateSecret()
             }
             val aad = MessageCrypto.binding("GMweb-command-v1", type, idempotencyKey)
-            val key = CommandCrypto.deriveKey(shared, aad)
-            shared.fill(0)
+            val key = try {
+                CommandCrypto.deriveKey(shared, aad)
+            } finally {
+                shared.fill(0)
+            }
             val sealed = try {
                 MessageCrypto.seal(key, payload.toString().toByteArray(Charsets.UTF_8), aad)
             } finally {

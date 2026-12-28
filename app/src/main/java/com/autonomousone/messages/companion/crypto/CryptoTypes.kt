@@ -25,6 +25,10 @@ enum class KeyKind { CONVERSATION, ACCOUNT, HISTORY }
  */
 data class ContentKey(val kind: KeyKind, val keyId: String, val scope: String, val raw: ByteArray)
 
+/**
+ * [Invalid] with [GrantOpener.PIN_UNUSABLE] (no usable trust root, or a pin that is not this tablet's)
+ * says nothing about the grant: the caller must not advance the key cursor past it.
+ */
 sealed interface GrantResult {
     data class Installed(val key: ContentKey) : GrantResult
     data object ForOtherDevice : GrantResult

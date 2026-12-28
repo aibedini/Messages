@@ -8,7 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.security.KeyFactory
+import java.security.KeyPairGenerator
 import java.security.Signature
+import java.security.spec.ECGenParameterSpec
 import java.security.spec.X509EncodedKeySpec
 
 class CompanionKeysTest {
@@ -32,6 +34,15 @@ class CompanionKeysTest {
         val public = KeyFactory.getInstance("EC")
             .generatePublic(X509EncodedKeySpec(prefix + MessageCrypto.unb64(keys.signingPublicB64)))
         return Signature.getInstance("SHA256withECDSA").run { initVerify(public); update(data); verify(signature) }
+    }
+
+    @Test fun spkiOfAnotherCurveIsRefused() {
+        val p384 = KeyPairGenerator.getInstance("EC")
+            .apply { initialize(ECGenParameterSpec("secp384r1")) }.generateKeyPair()
+        try {
+            P256.fromSpki(p384.public.encoded)
+            fail("P-384 key accepted")
+        } catch (_: IllegalArgumentException) { }
     }
 
     @Test fun identityHasTheWireShapes() {

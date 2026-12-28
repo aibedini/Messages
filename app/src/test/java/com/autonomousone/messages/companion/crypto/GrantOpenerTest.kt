@@ -38,7 +38,7 @@ class GrantOpenerTest {
         val grant = CryptoFixtures.event("KEY_GRANT", 1, v.getJSONObject("grant"),
             aggregateId = "conversation-test")
 
-        val key = installed(GrantOpener(scalar, point, pinned).open(grant))
+        val key = installed(GrantOpener("device-test", scalar, point, pinned).open(grant))
         assertEquals(KeyKind.CONVERSATION, key.kind)
         assertEquals("epoch-test", key.keyId)
         assertEquals("conversation-test", key.scope)
@@ -101,6 +101,45 @@ class GrantOpenerTest {
         val foreign = tablet.pinned().copy(encryptionPublicKeyB64 = Tablet().encryptionB64)
         assertInvalid(tablet.opener(foreign).open(tablet.keyring(raw)))
         assertInvalid(tablet.opener(tablet.pinned().copy(rootSpkiB64 = "AAAA")).open(tablet.keyring(raw)))
+    }
+
+    @Test fun pinForAnotherDeviceIsRejected() {
+        val opener = tablet.opener(tablet.pinned().copy(deviceId = "someone-else"))
+        assertEquals(GrantResult.Invalid(GrantOpener.PIN_UNUSABLE), opener.open(tablet.keyring(raw)))
+        // Whose grant it is follows this tablet's id, not the pin's.
+        val theirs = tablet.keyring(raw).editEnvelope { it.put("deviceId", "someone-else") }
+        assertEquals(GrantResult.ForOtherDevice, opener.open(theirs))
+    }
+
+    /** `kind` is not signed, so only the opener's own check ties it to the event type. */
+    @Test fun eachGrantTypeNeedsItsOwnKind() {
+        for (grant in listOf(tablet.keyring(raw), tablet.history(raw), tablet.conversationGrant(raw))) {
+            assertInvalid(tablet.opener().open(grant.editEnvelope { it.put("kind", "other") }))
+        }
+    }
+
+    /** Version, encoding and envelope agree with each other; only the grant type disagrees. */
+    @Test fun eachGrantTypeNeedsItsOwnCryptoVersion() {
+        fun SyncEvent.atVersion(version: Int) = editEnvelope { it.put("v", version) }
+            .copy(cryptoVersion = version, encoding = "envelope.v$version")
+        assertInvalid(tablet.opener().open(tablet.keyring(raw).atVersion(1)))
+        assertInvalid(tablet.opener().open(tablet.history(raw).atVersion(2)))
+        assertInvalid(tablet.opener().open(tablet.conversationGrant(raw).atVersion(2)))
+    }
+
+    @Test fun correctlySignedNegativeCountersAreRejected() {
+        assertInvalid(tablet.opener().open(tablet.keyring(raw, generation = -1)))
+        assertInvalid(tablet.opener().open(tablet.conversationGrant(raw, historyFloor = -1)))
+    }
+
+    @Test fun nothingMayFollowTheEnvelopeObject() {
+        val grant = tablet.keyring(raw)
+        fun suffixed(suffix: String) = grant.copy(
+            ciphertext = MessageCrypto.b64(MessageCrypto.unb64(grant.ciphertext) + suffix.toByteArray())
+        )
+        installed(tablet.opener().open(suffixed(" \n")))
+        for (suffix in listOf("x", "{}", "\u0000x")) assertInvalid(tablet.opener().open(suffixed(suffix)))
+        assertEquals("fallback", envelopeEventId(MessageCrypto.b64("""{"eventId":"e"}x""".toByteArray()), "fallback"))
     }
 
     @Test fun wrongSignerAndTamperingNeverInstall() {
