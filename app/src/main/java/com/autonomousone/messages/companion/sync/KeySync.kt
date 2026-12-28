@@ -1,0 +1,114 @@
+package com.autonomousone.messages.companion.sync
+
+import com.autonomousone.messages.companion.crypto.ContentKey
+import com.autonomousone.messages.companion.crypto.GrantOpener
+import com.autonomousone.messages.companion.crypto.GrantResult
+import com.autonomousone.messages.companion.crypto.SyncEvent
+import com.autonomousone.messages.companion.data.MirrorKeyStore
+import com.autonomousone.messages.companion.data.MirrorMeta
+import com.autonomousone.messages.security.EventCryptoPolicy
+
+/**
+ * Installs the content keys the phone granted (port of `key-sync.ts`). A key cursor moves only when
+ * everything up to it was installed or is not meant for this pairing.
+ */
+internal class KeySync(
+    private val api: SyncApi,
+    private val opener: GrantOpener,
+    private val mirror: Mirror,
+    private val keys: MirrorKeyStore,
+) {
+    /** True once a grant could not be installed. */
+    var degraded = false
+        private set
+
+    suspend fun refresh() {
+        keyring()
+        grants()
+    }
+
+    /** The account keyring is small and whole in one page. */
+    private suspend fun keyring() {
+        val page = api.keyring(KEYRING_LIMIT).value()
+        requireValid(page.opt("hasMore") == false)
+        val events = SyncWire.events(page)
+        SyncWire.requireSupported(events)
+        requireValid(events.all { it.type == "KEYRING_ENTRY" || it.type == "HISTORY_KEY_GRANT" })
+        val next = SyncWire.integer(page, "nextCursor")
+        if (next <= (mirror.store.meta(KEYRING_CURSOR)?.toLong() ?: 0)) return
+        var rejected = false
+        for (event in events) {
+            when (val result = opener.open(event)) {
+                is GrantResult.Installed -> add(result.key)
+                GrantResult.PriorPairing -> Unit
+                else -> rejected = true
+            }
+        }
+        if (rejected) throw SyncFailure(SyncError.KEYS)
+        mirror.write { putMeta(MirrorMeta(KEYRING_CURSOR, next.toString())) }
+    }
+
+    /** Conversation grants of older phones, paged. */
+    private suspend fun grants() {
+        var cursor = mirror.store.meta(GRANT_CURSOR)?.toLong() ?: 0
+        while (true) {
+            val page = api.keyGrants(cursor, GRANT_PAGE).value()
+            val events = SyncWire.events(page)
+            if (events.isEmpty()) return
+            val next = SyncWire.integer(page, "nextCursor")
+            requireValid(
+                next > cursor && events.all {
+                    it.sequence > cursor && it.sequence <= next &&
+                        (it.type == "KEY_GRANT" || it.type == "CONTACTS_KEY_GRANT")
+                },
+            )
+            SyncWire.requireSupported(events)
+            var rejected = false
+            for (event in events) {
+                val result = opener.open(event)
+                if (result is GrantResult.Installed) add(result.key) else rejected = true
+            }
+            if (rejected) throw SyncFailure(SyncError.KEYS)
+            cursor = next
+            mirror.write { putMeta(MirrorMeta(GRANT_CURSOR, next.toString())) }
+            if (page.opt("hasMore") != true) return
+        }
+    }
+
+    /**
+     * Grants that arrive in the message stream, so the messages beside them open at once. The stream
+     * carries every device's grants; the cursors above are what decide, so a bad one only degrades.
+     */
+    suspend fun install(events: List<SyncEvent>) {
+        for (event in events) {
+            if (event.type !in EventCryptoPolicy.keyVersions) continue
+            when (val result = opener.open(event)) {
+                is GrantResult.Installed -> add(result.key)
+                is GrantResult.Invalid -> degraded = true
+                GrantResult.ForOtherDevice, GrantResult.PriorPairing -> Unit
+            }
+        }
+    }
+
+    private suspend fun add(key: ContentKey) {
+        try {
+            mirror.write {
+                // Marked before the key is stored: a death in between must not skip the walk.
+                if (!keys.has(key.kind, key.keyId)) putMeta(MirrorMeta(RETRY_LOCKED, ""))
+                keys.install(key)
+            }
+        } finally {
+            key.raw.fill(0)
+        }
+    }
+
+    companion object {
+        private const val KEYRING_CURSOR = "keys.keyringCursor"
+        private const val GRANT_CURSOR = "keys.grantCursor"
+        private const val KEYRING_LIMIT = 1000
+        private const val GRANT_PAGE = 100
+
+        /** Present while locked rows still have to be tried with a new key; holds the walk position. */
+        const val RETRY_LOCKED = "keys.retryLocked"
+    }
+}

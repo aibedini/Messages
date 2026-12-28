@@ -4,6 +4,7 @@ import com.autonomousone.messages.companion.crypto.SyncEvent
 import com.autonomousone.messages.repository.PhoneIdentity
 import com.autonomousone.messages.sync.SenderIdentity
 import com.autonomousone.messages.sync.SenderKind
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** One event of a page. [payload] is null when its key is not available yet. */
@@ -30,6 +31,25 @@ interface MirrorRows {
     suspend fun deleteMeta(key: String)
 }
 
+/** What the sync engine needs of the mirror; [PhoneMirrorDao] implements it. */
+interface MirrorSyncStore {
+    /** Rows and [meta] (cursor) commit together. See [MirrorPage.apply] for the rest. */
+    suspend fun applyPage(events: List<MirrorEvent>, meta: Map<String, String>, notifyAfter: Long?): List<MirrorMessage>
+
+    /** The first page of a snapshot replaces the replica in one transaction. */
+    suspend fun replaceWithSnapshot(events: List<MirrorEvent>, meta: Map<String, String>)
+
+    /** Start with a null [after] and pass [LockedPage.next] until it is null. */
+    suspend fun lockedEvents(after: String?, limit: Int): LockedPage
+
+    /** Those of [messageIds] that are live, unread and in a live conversation now. */
+    suspend fun stillUnread(messageIds: List<String>): List<MirrorMessage>
+
+    suspend fun meta(key: String): String?
+    suspend fun putMeta(row: MirrorMeta)
+    suspend fun deleteMeta(key: String)
+}
+
 /** Events that still wait for a key; [next] continues the walk and is null at the end. */
 data class LockedPage(val events: List<SyncEvent>, val next: String?)
 
@@ -43,22 +63,36 @@ object MirrorPage {
     /** Sequence of the event that last named or removed one number. */
     internal const val CONTACT_PREFIX = "contact.seq:"
 
+    /** JSON array of the message ids the sync engine still has to consider for a notification. */
+    internal const val ARRIVED = "sync.arrived"
+    private const val MAX_ARRIVED = 500
+
     /**
      * A conversation the phone deleted keeps its rows; nothing of it is reported.
      *
-     * The sync engine must also hold the result back until its drain ends, since a later page can
-     * still read or delete a message, and apply a link-time limit so that history does not notify.
+     * With [notifyAfter], every message first made readable by an event after that sequence is also
+     * recorded under [ARRIVED] in the same transaction, whether or not it is unread yet: a later
+     * page can still read or delete it, or revive its conversation.
      *
      * @return the incoming messages that became readable for the first time and are still live and
      * unread at the end of the page.
      */
-    suspend fun apply(rows: MirrorRows, events: List<MirrorEvent>, meta: Map<String, String>): List<MirrorMessage> {
+    suspend fun apply(
+        rows: MirrorRows,
+        events: List<MirrorEvent>,
+        meta: Map<String, String>,
+        notifyAfter: Long? = null,
+    ): List<MirrorMessage> {
         val candidates = mutableListOf<String>()
+        val arrived = mutableListOf<String>()
         var contactsChanged = false
         for ((event, payload) in events) {
             val type = event.type
             if (type in MirrorProjector.MESSAGE_TYPES) {
-                if (!event.aggregateId.isNullOrEmpty()) message(rows, event, payload)?.let(candidates::add)
+                if (event.aggregateId.isNullOrEmpty()) continue
+                val id = message(rows, event, payload) ?: continue
+                candidates += id
+                if (notifyAfter != null && event.sequence > notifyAfter) arrived += id
                 continue
             }
             val contacts = type in MirrorProjector.CONTACT_TYPES
@@ -83,8 +117,20 @@ object MirrorPage {
         }
         if (contactsChanged) retitle(rows)
         meta.forEach { (key, value) -> rows.putMeta(MirrorMeta(key, value)) }
-        return candidates.mapNotNull { stillUnread(rows, it) }
+        if (arrived.isNotEmpty()) {
+            val all = (arrivedIds(rows.meta(ARRIVED)) + arrived).distinct().takeLast(MAX_ARRIVED)
+            rows.putMeta(MirrorMeta(ARRIVED, JSONArray(all).toString()))
+        }
+        return stillUnread(rows, candidates)
     }
+
+    internal fun arrivedIds(stored: String?): List<String> {
+        val array = stored?.let(::JSONArray) ?: return emptyList()
+        return (0 until array.length()).map(array::getString)
+    }
+
+    suspend fun stillUnread(rows: MirrorRows, messageIds: List<String>): List<MirrorMessage> =
+        messageIds.mapNotNull { stillUnreadOne(rows, it) }
 
     /** Walks the events waiting for a key, so rows that stay locked never hide the ones behind them. */
     suspend fun lockedEvents(rows: MirrorRows, after: String?, limit: Int): LockedPage {
@@ -123,7 +169,7 @@ object MirrorPage {
         return id.takeIf { first && after.direction == "in" }
     }
 
-    private suspend fun stillUnread(rows: MirrorRows, messageId: String): MirrorMessage? {
+    private suspend fun stillUnreadOne(rows: MirrorRows, messageId: String): MirrorMessage? {
         val message = rows.message(messageId) ?: return null
         val conversation = rows.conversation(message.conversationId) ?: return null
         return message.takeIf {

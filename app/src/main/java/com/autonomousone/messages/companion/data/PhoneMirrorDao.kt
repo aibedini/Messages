@@ -52,12 +52,17 @@ internal const val LOCKED_META_SQL =
 internal const val DELETE_META_SQL = "DELETE FROM mirror_meta WHERE `key` = :key"
 internal const val KEY_SQL = "SELECT * FROM mirror_keys WHERE kind = :kind AND keyId = :keyId"
 
+internal const val DELETE_MESSAGES_SQL = "DELETE FROM mirror_messages"
+internal const val DELETE_CONVERSATIONS_SQL = "DELETE FROM mirror_conversations"
+internal const val DELETE_LOCKED_META_SQL = "DELETE FROM mirror_meta WHERE `key` LIKE 'locked:%'"
+internal const val DELETE_CONTACT_ORDER_SQL = "DELETE FROM mirror_meta WHERE `key` LIKE 'contact.seq:%'"
+
 /** A LIKE pattern that matches [query] literally anywhere. */
 internal fun likePattern(query: String): String =
     "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 @Dao
-abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows {
+abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows, MirrorSyncStore {
 
     // ── what the screens read ────────────────────────────────────────────
 
@@ -84,11 +89,22 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows {
 
     /** Rows and [meta] (cursor) commit together. See [MirrorPage.apply] for the result. */
     @Transaction
-    open suspend fun applyPage(events: List<MirrorEvent>, meta: Map<String, String>): List<MirrorMessage> =
-        MirrorPage.apply(this, events, meta)
+    override suspend fun applyPage(
+        events: List<MirrorEvent>,
+        meta: Map<String, String>,
+        notifyAfter: Long?,
+    ): List<MirrorMessage> = MirrorPage.apply(this, events, meta, notifyAfter)
 
-    /** Start with a null [after] and pass [LockedPage.next] until it is null. */
-    suspend fun lockedEvents(after: String?, limit: Int): LockedPage = MirrorPage.lockedEvents(this, after, limit)
+    @Transaction
+    override suspend fun replaceWithSnapshot(events: List<MirrorEvent>, meta: Map<String, String>) {
+        clearForSnapshot()
+        MirrorPage.apply(this, events, meta)
+    }
+
+    override suspend fun stillUnread(messageIds: List<String>): List<MirrorMessage> =
+        MirrorPage.stillUnread(this, messageIds)
+
+    override suspend fun lockedEvents(after: String?, limit: Int): LockedPage = MirrorPage.lockedEvents(this, after, limit)
 
     /** Before a fresh snapshot. Keys, contacts, outbox and other meta stay. */
     @Transaction
@@ -197,10 +213,10 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows {
 
     // ── deletes ──────────────────────────────────────────────────────────
 
-    @Query("DELETE FROM mirror_messages")
+    @Query(DELETE_MESSAGES_SQL)
     protected abstract suspend fun deleteMessages()
 
-    @Query("DELETE FROM mirror_conversations")
+    @Query(DELETE_CONVERSATIONS_SQL)
     protected abstract suspend fun deleteConversations()
 
     @Query("DELETE FROM mirror_keys")
@@ -212,9 +228,9 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows {
     @Query("DELETE FROM mirror_meta")
     protected abstract suspend fun deleteAllMeta()
 
-    @Query("DELETE FROM mirror_meta WHERE `key` LIKE 'locked:%'")
+    @Query(DELETE_LOCKED_META_SQL)
     protected abstract suspend fun deleteLockedMeta()
 
-    @Query("DELETE FROM mirror_meta WHERE `key` LIKE 'contact.seq:%'")
+    @Query(DELETE_CONTACT_ORDER_SQL)
     protected abstract suspend fun deleteContactOrder()
 }
