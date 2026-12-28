@@ -26,6 +26,7 @@ import com.autonomousone.messages.event.SmsEventBus
 import com.autonomousone.messages.navigation.AppLaunchIntent
 import com.autonomousone.messages.navigation.AppLaunchTarget
 import com.autonomousone.messages.navigation.AppNavigation
+import com.autonomousone.messages.onboarding.DeviceSms
 import com.autonomousone.messages.onboarding.OnboardingPolicy
 import com.autonomousone.messages.onboarding.OnboardingPreferences
 import com.autonomousone.messages.onboarding.OnboardingState
@@ -49,6 +50,7 @@ class MainActivity : AppCompatActivity() {
     private val disclosureAcceptedState = mutableStateOf(false)
     private val optionalStepCompletedState = mutableStateOf(false)
     private val isLockedState = mutableStateOf(false)
+    private val smsCapable by lazy { DeviceSms.isCapable(this) }
     private lateinit var onboardingPreferences: OnboardingPreferences
     private lateinit var appLockPreferences: AppLockPreferences
 
@@ -126,6 +128,7 @@ class MainActivity : AppCompatActivity() {
                         isDefaultApp,
                         hasSmsPermissions,
                         optionalStepCompleted,
+                        smsCapable,
                     )
 
                     if (isLocked) {

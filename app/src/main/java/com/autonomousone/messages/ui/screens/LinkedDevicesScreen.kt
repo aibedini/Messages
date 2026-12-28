@@ -1,5 +1,7 @@
 package com.autonomousone.messages.ui.screens
 
+import com.autonomousone.messages.companion.ui.LinkedTabletNotice
+import com.autonomousone.messages.companion.ui.rememberIsCompanion
 import android.Manifest
 import android.content.pm.PackageManager
 import android.view.ViewGroup
@@ -72,6 +74,7 @@ fun LinkedDevicesScreen(navController: androidx.navigation.NavController) {
     val context = LocalContext.current
     val activity = context as? android.app.Activity
 
+    val linkedTablet = rememberIsCompanion()
     var setupMode by remember { mutableStateOf(false) }
     var setupClaim by remember { mutableStateOf<org.json.JSONObject?>(null) }
     var manualSetupCode by remember { mutableStateOf("") }
@@ -163,8 +166,11 @@ fun LinkedDevicesScreen(navController: androidx.navigation.NavController) {
         ) {
             when (step) {
                 "LIST" -> {
+                    if (linkedTablet) {
+                        LinkedTabletNotice { navController.navigate(Screen.LinkToPhone.route) }
+                    }
                     Text(
-                        "Sign in to your linked web devices from the browser. " +
+                        "Browsers and tablets linked to this phone. " +
                             "New devices are paired by scanning their QR code — trust " +
                             "always comes from THIS phone.",
                         style = MaterialTheme.typography.bodySmall,
@@ -197,11 +203,14 @@ fun LinkedDevicesScreen(navController: androidx.navigation.NavController) {
                                     ) { Text("Unlink this primary…") }
                                 }
                                 if (primaryStatus?.state != RegistrationManager.PrimaryStatus.State.VERIFIED) {
-                                    Button(onClick = {
+                                    Button(enabled = !linkedTablet, onClick = {
                                         setupMode = true
                                         permissionLauncher.launch(Manifest.permission.CAMERA)
                                     }) { Text(if (primaryStatus?.state == RegistrationManager.PrimaryStatus.State.MISMATCH) "Repair / Replace Primary" else "Set up Primary") }
-                                    TextButton(onClick = { manualSetupCode = ""; step = "ENTER_SETUP_CODE" }) {
+                                    TextButton(
+                                        enabled = !linkedTablet,
+                                        onClick = { manualSetupCode = ""; step = "ENTER_SETUP_CODE" },
+                                    ) {
                                         Text("Enter setup code")
                                     }
                                 }
@@ -217,9 +226,9 @@ fun LinkedDevicesScreen(navController: androidx.navigation.NavController) {
                                     "Revoke this device as Primary?\n\n" +
                                         "This will:\n" +
                                         "· Remove the device from the trust registry\n" +
-                                        "· Unlink all connected browsers\n" +
+                                        "· Unlink all linked devices\n" +
                                         "· Require a new Primary enrollment to restore sync\n\n" +
-                                        "Messages already downloaded on linked browsers cannot be erased remotely."
+                                        "Messages already downloaded on linked devices cannot be erased remotely."
                                 )
                             },
                             confirmButton = {
@@ -274,10 +283,12 @@ fun LinkedDevicesScreen(navController: androidx.navigation.NavController) {
                             if (granted) step = "SCANNING"
                             else permissionLauncher.launch(Manifest.permission.CAMERA)
                         },
+                        enabled = !linkedTablet,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("+ Link new device") }
                     OutlinedButton(
                         onClick = { manualPairingCode = ""; step = "ENTER_PAIRING_CODE" },
+                        enabled = !linkedTablet,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Enter pairing code") }
                     result?.let {
@@ -550,7 +561,7 @@ fun LinkedDevicesScreen(navController: androidx.navigation.NavController) {
                 }
 
                 "SETUP_CONFIRM" -> {
-                    Text("Enroll this phone as the primary device for ${setupClaim?.optString("apiOrigin")}? Existing browser links will be signed out.")
+                    Text("Enroll this phone as the primary device for ${setupClaim?.optString("apiOrigin")}? Existing device links will be signed out.")
                     Button(onClick = { step = "ENROLLING_PRIMARY" }) { Text("Enroll this phone as Primary") }
                     OutlinedButton(onClick = { setupClaim = null; step = "LIST" }) { Text("Cancel") }
                 }
@@ -583,8 +594,8 @@ fun LinkedDevicesScreen(navController: androidx.navigation.NavController) {
                     OutlinedButton(onClick = { manualSetupCode = ""; step = "LIST" }) { Text("Cancel") }
                 }
                 "ENTER_PAIRING_CODE" -> {
-                    Text("Enter browser pairing code", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("This resolves the same browser session; confirmation, biometric approval and certificate checks still apply.")
+                    Text("Enter pairing code", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("This resolves the same pairing session; confirmation, biometric approval and certificate checks still apply.")
                     OutlinedTextField(
                         value = manualPairingCode,
                         onValueChange = { manualPairingCode = it.filter(Char::isLetterOrDigit).uppercase().take(10) },
@@ -625,7 +636,7 @@ fun LinkedDevicesScreen(navController: androidx.navigation.NavController) {
                 }
 
                 "SCANNING" -> {
-                    Text(if (setupMode) "Scan the phone setup QR from the dashboard" else "Scan the browser pairing QR")
+                    Text(if (setupMode) "Scan the phone setup QR from the dashboard" else "Scan the pairing QR")
                     Text(qrStage, style = MaterialTheme.typography.labelLarge)
                     Box(modifier = Modifier.fillMaxWidth().height(360.dp)) {
                         // REVIEW FIX: onQr returns Boolean — true = accepted

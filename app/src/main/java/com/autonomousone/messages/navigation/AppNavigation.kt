@@ -29,6 +29,7 @@ import com.autonomousone.messages.ui.screens.RecentlyDeletedScreen
 import com.autonomousone.messages.ui.screens.SettingsScreen
 import com.autonomousone.messages.ui.screens.SplashScreen
 import com.autonomousone.messages.ui.screens.StarredMessagesScreen
+import com.autonomousone.messages.onboarding.DeviceSms
 
 @Composable
 fun AppNavigation(
@@ -44,11 +45,15 @@ fun AppNavigation(
     val navController = rememberNavController()
     val context = LocalContext.current
     val externalComposeResolver = remember(context) { ExternalComposeResolver(context) }
+    val smsCapable = remember(context) { DeviceSms.isCapable(context) }
 
     // External share/send payload: resolve against the Room conversation
     // projection off-main, then route ONCE with the body as a DRAFT.
     pendingShare?.let { share ->
         LaunchedEffect(share) {
+            // Nothing can be composed here without SMS.
+            if (!smsCapable) return@LaunchedEffect onShareConsumed()
+
             navController.currentBackStackEntryFlow.first { entry ->
                 val route = entry.destination.route
                 route == Screen.Home.route || route?.startsWith("conversation/") == true
@@ -182,6 +187,12 @@ fun AppNavigation(
             )
         }
 
+        composable(Screen.LinkToPhone.route) {
+            com.autonomousone.messages.companion.ui.LinkToPhoneScreen(
+                navController = navController
+            )
+        }
+
         composable(
             Screen.Home.route,
             // v2.6.8 motion polish: leaving Home is just a quick fade — the
@@ -190,13 +201,18 @@ fun AppNavigation(
             exitTransition = { fadeOut(tween(90)) },
             popEnterTransition = { fadeIn(tween(140)) }
         ) {
-            HomeScreen(
-                hasPermission = hasPermission,
-                isDefaultSmsApp = isDefaultSmsApp,
-                onRequestDefaultApp = onRequestDefaultApp,
-                onRequestPermissions = onRequestPermissions,
-                navController = navController
-            )
+            if (smsCapable) {
+                HomeScreen(
+                    hasPermission = hasPermission,
+                    isDefaultSmsApp = isDefaultSmsApp,
+                    onRequestDefaultApp = onRequestDefaultApp,
+                    onRequestPermissions = onRequestPermissions,
+                    navController = navController
+                )
+            } else {
+                // Home reads the SMS provider, which this device may not have.
+                com.autonomousone.messages.ui.screens.NoSmsHomeScreen(navController = navController)
+            }
         }
 
         composable(

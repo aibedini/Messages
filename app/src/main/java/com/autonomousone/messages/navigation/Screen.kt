@@ -190,6 +190,8 @@ sealed class Screen(val route: String) {
      */
     object Trash : Screen("trash")
 
+    object LinkToPhone : Screen("link_to_phone")
+
     object EveChat : Screen("evechat")
 
     object EveChatConversation : Screen("evechat_conversation/{conversationId}") {

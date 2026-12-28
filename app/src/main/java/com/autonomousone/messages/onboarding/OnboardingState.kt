@@ -21,10 +21,12 @@ object OnboardingPolicy {
         isDefaultSmsApp: Boolean,
         hasSmsPermissions: Boolean,
         optionalStepCompleted: Boolean,
+        /** False on a device that cannot do SMS: nothing about SMS may stand in its way. */
+        smsCapable: Boolean = true,
     ): OnboardingStep = when {
         !disclosureAccepted -> OnboardingStep.DISCLOSURE
-        !isDefaultSmsApp -> OnboardingStep.DEFAULT_SMS_ROLE
-        !hasSmsPermissions -> OnboardingStep.SMS_PERMISSIONS
+        smsCapable && !isDefaultSmsApp -> OnboardingStep.DEFAULT_SMS_ROLE
+        smsCapable && !hasSmsPermissions -> OnboardingStep.SMS_PERMISSIONS
         !optionalStepCompleted -> OnboardingStep.OPTIONAL_PERMISSIONS
         else -> OnboardingStep.COMPLETE
     }

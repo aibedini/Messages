@@ -1,5 +1,8 @@
 package com.autonomousone.messages.ui.screens
 
+import com.autonomousone.messages.companion.ui.LinkedTabletNotice
+import com.autonomousone.messages.companion.ui.rememberIsCompanion
+import com.autonomousone.messages.navigation.Screen
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -92,6 +95,8 @@ fun GatewayScreen(
     navController: NavController
 ) {
     val viewModel: GatewayViewModel = viewModel()
+    // A linked tablet's gateway controls do nothing, so they are shown off with the reason.
+    val linkedTablet = rememberIsCompanion()
 
     LaunchedEffect(Unit) {
         viewModel.refreshStatus()
@@ -163,6 +168,10 @@ fun GatewayScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp)
         ) {
+            if (linkedTablet) {
+                item { LinkedTabletNotice { navController.navigate(Screen.LinkToPhone.route) } }
+            }
+
             // ── 0. Setup steps header (what is this page? what do I do?) ────
             item {
                 Card(
@@ -527,7 +536,8 @@ fun GatewayScreen(
                                 // an offline gateway must still show "on" while
                                 // waiting for network (otherwise the switch
                                 // fights the user during a WiFi blip).
-                                checked = viewModel.gatewayDesired || viewModel.isServerRunning,
+                                checked = !linkedTablet && (viewModel.gatewayDesired || viewModel.isServerRunning),
+                                enabled = !linkedTablet,
                                 onCheckedChange = { viewModel.toggleServer(it) },
                                 modifier = Modifier.semantics {
                                     contentDescription = "SMS Gateway"
@@ -626,6 +636,7 @@ fun GatewayScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                         OutlinedButton(
                             onClick = { viewModel.reconnectNow() },
+                            enabled = !linkedTablet,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(
@@ -1212,7 +1223,7 @@ private fun CloudConnectionCard(
 
 /** Numbered step indicator row used by the "How this works" card. */
 @Composable
-private fun StepRow(step: Int, text: String) {
+internal fun StepRow(step: Int, text: String, number: String = step.toString()) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
@@ -1222,7 +1233,7 @@ private fun StepRow(step: Int, text: String) {
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = step.toString(),
+                text = number,
                 color = MaterialTheme.colorScheme.onPrimary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
