@@ -46,6 +46,8 @@ class MirrorKeyStore(private val rows: MirrorKeyRows, private val wrapper: KeyWr
         }
     }
 
+    fun isEmpty(): Boolean = rows.allKeys().isEmpty()
+
     fun has(kind: KeyKind, keyId: String): Boolean = rows.keyRow(kind.name, keyId) != null
 
     /** For unlink, before the rows are deleted. */

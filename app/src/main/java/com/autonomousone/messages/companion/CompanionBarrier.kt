@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
@@ -51,9 +52,14 @@ class CompanionBarrier(private val state: CompanionState) {
 
     fun cancelRunning() = running.forEach { it.cancel() }
 
-    /** For the wipe: cancels [cancellable] work, waits for the commit in progress, then holds the lock. */
+    /**
+     * For the wipe: cancels [cancellable] work and waits for it to end, then for the commit in
+     * progress, and holds the lock. Never call it from inside [cancellable].
+     */
     suspend fun <T> exclusive(block: suspend () -> T): T {
-        cancelRunning()
+        val cancelled = running.toList()
+        cancelled.forEach { it.cancel() }
+        cancelled.joinAll()
         return mutex.withLock { block() }
     }
 

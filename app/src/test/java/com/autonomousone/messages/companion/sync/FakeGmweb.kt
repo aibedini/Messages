@@ -18,6 +18,35 @@ internal class FakePhone {
     fun historyGrant() = tablet.history(history).at("g-history")
     fun accountGrant() = tablet.keyring(account).at("g-account")
 
+    private val book = MessageCrypto.randomKey()
+
+    fun contactsGrant() = tablet.keyring(book, keyId = "key-contacts", domain = "CONTACTS_READ").at("g-contacts")
+
+    fun spareGrant(n: Int) = tablet.keyring(MessageCrypto.randomKey(), keyId = "spare-$n").at("g-spare")
+
+    /** One chunk of a phone book, sealed as `ContactsSyncPublisher` does. */
+    fun contacts(
+        type: String,
+        snapshotId: String,
+        index: Int,
+        count: Int,
+        vararg entries: Pair<String, String>,
+    ): SyncEvent {
+        val seq = ++sequence
+        val id = "c$seq"
+        val payload = JSONObject().put("snapshotId", snapshotId).put("chunkIndex", index).put("chunkCount", count)
+            .put("replaceAll", type == "CONTACTS_SNAPSHOT")
+            .put("contacts", JSONArray(entries.map { JSONObject().put("normalizedPhone", it.first).put("displayName", it.second) }))
+        val envelope = MessageCrypto.encryptMessageV2(
+            book, "key-contacts", "CONTACTS_READ", id, type, "contacts", payload.toString().toByteArray(),
+        )
+        return SyncEvent(
+            sequence = seq, eventId = id, type = type, aggregateId = "contacts", messageId = null,
+            ciphertext = MessageCrypto.b64(envelope), encoding = "envelope.v2", schemaVersion = 1,
+            cryptoVersion = 2, createdAt = seq, revision = null, sortKey = null,
+        )
+    }
+
     private fun SyncEvent.at(id: String): SyncEvent {
         val next = ++this@FakePhone.sequence
         return copy(sequence = next, eventId = "$id-$next", aggregateId = null)
@@ -67,9 +96,11 @@ internal class FakeGmweb : SyncApi {
     val rows = mutableListOf<JSONObject>()
     var baseline = 0L
     var generation = "gen-1"
+    var contactPageSize = 100
     var snapshotPageSize = 100
     var deltaPageSize = 500
-    val calls = mutableListOf<String>()
+    /** Appended on the engine's thread while a test reads it. */
+    val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
     var starts = 0
 
     /** A non-null answer replaces the real one; the argument is the call as logged. */
@@ -102,6 +133,16 @@ internal class FakeGmweb : SyncApi {
         page(grants.filter { it.sequence > after }, after, false)
     }
 
+    /** [contacts] is the whole event log here; a snapshot carries only its last chunk and what follows. */
+    override suspend fun contactsEvents(beforeSequence: Long?, limit: Int) = answer("contacts $beforeSequence") {
+        val older = contacts.filter { beforeSequence == null || it.sequence < beforeSequence }
+            .sortedByDescending { it.sequence }
+        val page = older.take(contactPageSize)
+        JSONObject().put("events", JSONArray(page.map(::json)))
+            .put("nextBeforeSequence", page.lastOrNull()?.sequence ?: JSONObject.NULL)
+            .put("hasMore", older.size > page.size)
+    }
+
     override suspend fun ack(cursor: Long, replicaGeneration: String, snapshotVersion: Long) =
         answer("ack $cursor") { JSONObject().put("ok", true) }
 
@@ -112,10 +153,15 @@ internal class FakeGmweb : SyncApi {
         return JSONObject()
             .put("token", "token-$starts").put("replicaGeneration", generation).put("snapshotVersion", 1)
             .put("baselineSequence", baseline).put("expiresAt", 1)
-            .put("contactEvents", JSONArray(if (from == 0) contacts.map(::json) else emptyList<JSONObject>()))
+            .put("contactEvents", JSONArray(if (from == 0) bootstrapContacts().map(::json) else emptyList<JSONObject>()))
             .put("rows", JSONArray(slice.mapIndexed { i, row -> JSONObject(row.toString()).put("position", from + i + 1) }))
             .put("nextCursor", if (more) Base64.getUrlEncoder().withoutPadding().encodeToString("$end".toByteArray()) else JSONObject.NULL)
             .put("hasMore", more)
+    }
+
+    private fun bootstrapContacts(): List<SyncEvent> {
+        val since = contacts.filter { it.type == "CONTACTS_SNAPSHOT" }.maxOfOrNull { it.sequence } ?: 0
+        return contacts.filter { it.sequence >= since }
     }
 
     private fun page(found: List<SyncEvent>, after: Long, more: Boolean) = JSONObject()

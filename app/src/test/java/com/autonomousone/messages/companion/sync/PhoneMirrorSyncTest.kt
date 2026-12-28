@@ -36,9 +36,19 @@ class PhoneMirrorSyncTest {
     private val revoked = mutableListOf<String>()
     private var pin = phone.tablet.pinned()
 
+    private var keystoreDown = false
+    private var unwraps = 0
+    private var finishedUnlinks = 0
+    private var finishUnlink: suspend () -> Unit = { finishedUnlinks++ }
+    private var revoke: suspend (String) -> Unit = { revoked += it }
+
     private val keys = MirrorKeyStore(db, object : KeyWrapper {
         override fun wrap(raw: ByteArray) = raw.joinToString(",")
-        override fun unwrap(wrapped: String) = wrapped.split(",").map { it.toByte() }.toByteArray()
+        override fun unwrap(wrapped: String): ByteArray {
+            check(!keystoreDown) { "Keystore busy" }
+            unwraps++
+            return wrapped.split(",").map { it.toByte() }.toByteArray()
+        }
         override fun forget(wrapped: String) = Unit
     })
 
@@ -52,10 +62,13 @@ class PhoneMirrorSyncTest {
             SyncSession(
                 CryptoFixtures.DEVICE, server,
                 GrantOpener(CryptoFixtures.DEVICE, scalar, CryptoFixtures.point(encryption), pin), scalar,
+                readsContacts = true,
             )
         },
-        onRevoked = { revoked += it },
+        onRevoked = { revoke(it) },
+        finishUnlink = { finishUnlink() },
         clock = { clock },
+        keyTimeoutMs = 200,
     )
 
     private val sync = engine()
@@ -75,7 +88,11 @@ class PhoneMirrorSyncTest {
     private fun bounded(test: suspend kotlinx.coroutines.CoroutineScope.() -> Unit): Unit =
         runBlocking { kotlinx.coroutines.withTimeout(20_000) { test() } }
 
-    private fun run() = runBlocking { sync.sync("test") }
+    /** A caller that notifies, as it should. */
+    private fun run() = runBlocking {
+        sync.sync("test").also { sync.confirmNotified(it.newIncoming.map { m -> m.messageId }) }
+    }
+    private fun unconfirmed() = runBlocking { sync.sync("test") }
     private fun message(id: String) = runBlocking { db.message(id) }
     private fun conversation(id: String = "c1") = runBlocking { db.conversation(id) }
     private fun meta(key: String) = runBlocking { db.meta(key) }
@@ -165,13 +182,13 @@ class PhoneMirrorSyncTest {
         }
         val dropped = run()
         assertFalse(dropped.caughtUp)
-        assertTrue("held until a drain ends", dropped.newIncoming.isEmpty())
+        assertEquals(listOf("m0", "m1"), ids(dropped))
         assertEquals(2, db.count("mirror_messages"))
 
         server.intercept = { null }
         val resumed = run()
         assertTrue(resumed.caughtUp)
-        assertEquals((0..4).map { "m$it" }, ids(resumed))
+        assertEquals("the confirmed ones are not repeated", (2..4).map { "m$it" }, ids(resumed))
         assertEquals(5, db.count("mirror_messages"))
         assertEquals(5, conversation()!!.unreadCount)
         assertEquals("ack ${phone.sequence}", server.calls.last())
@@ -216,17 +233,85 @@ class PhoneMirrorSyncTest {
         assertEquals("the same key granted again is not new", 1, db.lockedWalks)
     }
 
-    @Test fun theLockedWalkIsBoundedAndContinuesInTheNextRun() {
+    @Test fun theLockedWalkGoesOnUntilItEndsAndKeepsFetchingNewMessages() {
         assertTrue(run().caughtUp)
         server.deltaPageSize = 5_000
         repeat(2_100) { server.events += phone.message("m%04d".format(it), LINKED_AT) }
         run()
         grantKeys()
-        run()
-        assertEquals("body-m1999", message("m1999")!!.body)
-        assertTrue(message("m2099")!!.locked)
-        run()
+        server.calls.clear()
+        assertTrue(run().caughtUp)
         assertEquals("body-m2099", message("m2099")!!.body)
+        assertNull(meta("keys.retryLocked"))
+        assertEquals("delta runs again between pieces of the walk", 2, server.calls.count { it.startsWith("sync") })
+    }
+
+    @Test fun aRunningWalkFinishesBeforeOneMoreStarts() {
+        assertTrue(run().caughtUp)
+        server.deltaPageSize = 5_000
+        repeat(500) { server.events += phone.message("m%04d".format(it), LINKED_AT) }
+        run()
+        db.failWalk = { it == 2 }
+        grantKeys()
+        assertFalse("a walk is still pending", run().caughtUp)
+        val position = meta("keys.retryLocked")!!
+        assertTrue(position.isNotEmpty())
+
+        db.failWalk = { false }
+        db.lockedAfter.clear()
+        server.keyring += phone.spareGrant(1)
+        assertTrue(run().caughtUp)
+        assertEquals("it goes on where it was", position, db.lockedAfter.first())
+        assertEquals("and then once more", 1, db.lockedAfter.count { it == null })
+        assertNull(meta("keys.retryLocked"))
+    }
+
+    @Test fun keysThatArriveDuringTheSnapshotOpenItsRowsInTheSameSync() {
+        repeat(100) { server.row(phone.message("m%03d".format(it), LINKED_AT + it)) }
+        server.snapshotPageSize = 10
+        val later = listOf(phone.historyGrant(), phone.accountGrant())
+        server.intercept = {
+            if (it == "next 20") server.keyring += later
+            null
+        }
+        assertTrue(run().caughtUp)
+        assertEquals("body-m000", message("m000")!!.body)
+        assertEquals("body-m099", message("m099")!!.body)
+        val keyrings = server.calls.count { it == "keyring" }
+        assertTrue("bounded: $keyrings", keyrings in 2..3)
+        assertTrue("asked while loading", server.calls.indexOf("next 90") > server.calls.lastIndexOf("keyring"))
+    }
+
+    @Test fun aPhoneBookOfSeveralChunksArrivesWhole() {
+        server.keyring += phone.contactsGrant()
+        server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "old", 0, 1, "9999999" to "Gone")
+        server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "s1", 0, 2, "1111111" to "First")
+        server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "s1", 1, 2, "2222222" to "Second")
+        server.contacts += phone.contacts("CONTACTS_CHANGED", "d1", 0, 1, "3333333" to "Changed")
+        server.baseline = phone.sequence
+        server.contactPageSize = 2
+        grantKeys()
+        assertTrue(run().caughtUp)
+        fun name(number: String) = runBlocking { db.contactName(number) }
+        assertEquals("First", name("1111111"))
+        assertEquals("Second", name("2222222"))
+        assertEquals("Changed", name("3333333"))
+        assertNull(name("9999999"))
+        server.calls.clear()
+        run()
+        assertTrue("loaded once", server.calls.none { it.startsWith("contacts") })
+    }
+
+    @Test fun thePhoneBookIsLoadedAgainWhenItsKeyArrives() {
+        server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "s1", 0, 2, "1111111" to "First")
+        server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "s1", 1, 2, "2222222" to "Second")
+        server.baseline = phone.sequence
+        bootstrapped()
+        assertNull(runBlocking { db.contactName("1111111") })
+        server.keyring += phone.contactsGrant()
+        assertTrue(run().caughtUp)
+        assertEquals("First", runBlocking { db.contactName("1111111") })
+        assertEquals("Second", runBlocking { db.contactName("2222222") })
     }
 
     @Test fun aGrantInsideThePageOpensTheMessagesOfThatPage() {
@@ -407,6 +492,176 @@ class PhoneMirrorSyncTest {
         assertEquals(listOf(CryptoFixtures.DEVICE), revoked)
     }
 
+    @Test fun anArrivalIsReportedAgainUntilItIsConfirmed() {
+        bootstrapped()
+        server.events += phone.message("m1", LINKED_AT)
+        assertEquals(listOf("m1"), ids(unconfirmed()))
+        assertEquals(listOf("m1"), ids(unconfirmed()))
+        runBlocking { sync.confirmNotified(listOf("m1")) }
+        assertTrue(unconfirmed().newIncoming.isEmpty())
+    }
+
+    @Test fun aPassThatFailsStillReportsWhatArrived() {
+        bootstrapped()
+        server.deltaPageSize = 1
+        server.events += phone.message("m1", LINKED_AT)
+        server.events += phone.message("m2", LINKED_AT + 1)
+        var requests = 0
+        server.intercept = {
+            if (it.startsWith("sync") && ++requests == 2) ApiResult.Network(java.io.IOException()) else null
+        }
+        val failed = run()
+        assertFalse(failed.caughtUp)
+        assertEquals(listOf("m1"), ids(failed))
+        server.intercept = { null }
+        assertEquals(listOf("m2"), ids(run()))
+    }
+
+    @Test fun anAckOfACursorTheServerNeverHadStartsOver() {
+        bootstrapped()
+        var once = true
+        server.intercept = {
+            if (it.startsWith("ack") && once) ApiResult.Http(400, "invalid_cursor", null).also { once = false } else null
+        }
+        assertTrue(run().caughtUp)
+        assertEquals(2, server.starts)
+        server.intercept = { if (it.startsWith("ack")) ApiResult.Http(500, "sync_ack_failed", null) else null }
+        assertTrue(run().caughtUp)
+        assertEquals(2, server.starts)
+    }
+
+    @Test fun aSnapshotThatKeepsExpiringStopsAfterTheRestarts(): Unit = bounded {
+        grantKeys()
+        repeat(150) { server.row(phone.message("m$it", LINKED_AT + it)) }
+        server.intercept = { if (it == "next 100") ApiResult.SnapshotRequired else null }
+        assertFalse(sync.sync("a").caughtUp)
+        assertEquals(SyncError.SERVER, sync.state.value.error)
+        assertEquals(3, server.starts)
+        assertNull("the dead token is not kept", db.meta("snapshot.token"))
+    }
+
+    @Test fun aKeyStoreThatCannotAnswerStopsThePage() {
+        bootstrapped()
+        val cursor = meta("sync.cursor")
+        server.events += phone.message("m1", LINKED_AT)
+        keystoreDown = true
+        assertFalse(run().caughtUp)
+        assertEquals(SyncError.STORAGE, sync.state.value.error)
+        assertEquals(cursor, meta("sync.cursor"))
+        assertNull(message("m1"))
+        keystoreDown = false
+        assertEquals(listOf("m1"), ids(run()))
+        assertFalse(message("m1")!!.locked)
+    }
+
+    @Test fun aKeyStoreThatCannotAnswerStopsTheLockedWalkWhereItIs() {
+        assertTrue(run().caughtUp)
+        server.events += phone.message("m1", LINKED_AT)
+        run()
+        grantKeys()
+        keystoreDown = true
+        assertFalse(run().caughtUp)
+        assertEquals(SyncError.STORAGE, sync.state.value.error)
+        assertEquals("", meta("keys.retryLocked"))
+        keystoreDown = false
+        assertTrue(run().caughtUp)
+        assertEquals("body-m1", message("m1")!!.body)
+    }
+
+    @Test fun aPageReadsEachKeyAndConversationOnce() {
+        bootstrapped()
+        repeat(50) { server.events += phone.message("m$it", LINKED_AT + it) }
+        unwraps = 0
+        db.conversationQueries = 0
+        assertTrue(unconfirmed().caughtUp)
+        assertEquals(1, unwraps)
+        // One for the page, then one per reported message at the end of the drain.
+        assertEquals(51, db.conversationQueries)
+    }
+
+    @Test fun anUnsupportedGrantForAnotherDeviceDoesNotStopThePage() {
+        bootstrapped()
+        val theirs = phone.historyGrant().let { grant ->
+            val envelope = CryptoFixtures.envelopeOf(grant).put("deviceId", "tablet-other").put("v", 4)
+            grant.copy(
+                cryptoVersion = 4, encoding = "envelope.v4",
+                ciphertext = com.autonomousone.messages.security.MessageCrypto.b64(envelope.toString().toByteArray()),
+            )
+        }
+        server.events += theirs
+        server.events += phone.message("m1", LINKED_AT)
+        assertEquals(listOf("m1"), ids(run()))
+        assertFalse(sync.state.value.keysDegraded)
+    }
+
+    @Test fun aRateLimitWindowIsHonoured() {
+        bootstrapped()
+        server.intercept = { if (it.startsWith("sync")) ApiResult.Http(429, "rate_limited", 30_000) else null }
+        assertFalse(run().caughtUp)
+        server.intercept = { null }
+        server.calls.clear()
+        clock += 29_000
+        assertFalse(run().caughtUp)
+        assertTrue(server.calls.isEmpty())
+        clock += 2_000
+        assertTrue(run().caughtUp)
+    }
+
+    @Test fun aSlowKeyRequestDoesNotDelayMessages(): Unit = bounded {
+        grantKeys()
+        sync.sync("first")
+        server.events += phone.message("m1", LINKED_AT)
+        server.intercept = {
+            if (it == "keyring") CompletableDeferred<Unit>().await()
+            null
+        }
+        val outcome = sync.sync("a")
+        assertTrue(outcome.caughtUp)
+        assertEquals(listOf("m1"), ids(outcome))
+        assertTrue(sync.state.value.keysDegraded)
+    }
+
+    @Test fun aSyncRetriesAnUnfinishedUnlink() {
+        bootstrapped()
+        finishedUnlinks = 0
+        state.markUnlinking()
+        finishUnlink = { finishedUnlinks++; state.clear() }
+        server.calls.clear()
+        assertFalse(run().caughtUp)
+        assertEquals(1, finishedUnlinks)
+        assertFalse(state.isCompanion)
+        assertTrue(server.calls.isEmpty())
+    }
+
+    @Test fun aRevokedDrainEndsUnlinkedWithNothingLeft() {
+        val keyRows = object : com.autonomousone.messages.companion.crypto.KeyStoreRows {
+            var rows: Map<String, String>? = null
+            override fun load() = rows
+            override fun save(rows: Map<String, String>) { this.rows = rows }
+            override fun clear() { rows = null }
+        }
+        val identity = com.autonomousone.messages.companion.crypto.SoftwareCompanionKeys(keyRows)
+        identity.createIdentity()
+        val unlinker = com.autonomousone.messages.companion.CompanionUnlinker(
+            state, identity, barrier, { db.wipe() },
+        ) { _, _ -> error("a revoked link is not reported back") }
+        revoke = { unlinker.unlink(it, notifyServer = false) }
+        bootstrapped()
+        server.events += phone.message("m1", LINKED_AT)
+        run()
+        server.intercept = { if (it.startsWith("sync")) ApiResult.Revoked else null }
+
+        assertFalse(run().caughtUp)
+
+        assertEquals(com.autonomousone.messages.companion.LinkStatus.NONE, state.status.value)
+        assertNull(keyRows.rows)
+        assertEquals(
+            0,
+            listOf("mirror_messages", "mirror_conversations", "mirror_contacts", "mirror_keys", "mirror_meta")
+                .sumOf { db.count(it) },
+        )
+    }
+
     @Test fun serverErrorsAndPortalsKeepEverything() {
         bootstrapped()
         server.events += phone.message("m1", LINKED_AT)
@@ -438,7 +693,7 @@ class PhoneMirrorSyncTest {
         gate.complete(Unit)
         val outcomes = listOf(running.await()) + waiting.map { it.await() }
         assertEquals(2, server.calls.count { it == "keyring" })
-        assertEquals(1, outcomes.sumOf { it.newIncoming.size })
+        assertEquals(listOf("m1"), outcomes.flatMap { ids(it) }.distinct())
         assertTrue(outcomes.all { it.caughtUp })
     }
 

@@ -1,9 +1,8 @@
 package com.autonomousone.messages.companion.sync
 
-import com.autonomousone.messages.companion.crypto.EventDecryptor
+import com.autonomousone.messages.companion.crypto.ContentKeyLookup
 import com.autonomousone.messages.companion.crypto.SyncEvent
 import com.autonomousone.messages.companion.crypto.envelopeEventId
-import com.autonomousone.messages.companion.net.ApiResult
 import org.json.JSONObject
 import java.util.Base64
 
@@ -14,22 +13,20 @@ import java.util.Base64
 internal class SnapshotBootstrap(
     private val api: SyncApi,
     private val mirror: Mirror,
-    private val decryptor: EventDecryptor,
+    private val keys: ContentKeyLookup,
+    /** Asked while rows come in locked, for keys the phone granted after the load began. */
+    private val refreshKeys: suspend () -> Unit,
     private val onProgress: (rows: Long) -> Unit,
 ) {
     suspend fun run() {
         val store = mirror.store
         var token = store.meta(TOKEN)
         var cursor = store.meta(CURSOR)
+        var pagesSinceRefresh = 0
         while (true) {
             val first = token == null || cursor == null
             val result = if (first) api.snapshotStart(PAGE) else api.snapshotNext(token!!, cursor!!, PAGE)
-            if (result == ApiResult.SnapshotRequired && !first) {
-                // Expired or replaced on the server: start over.
-                token = null
-                cursor = null
-                continue
-            }
+            // Also an expired or replaced token: the engine starts over, a limited number of times.
             val page = result.value()
             val hasMore = page.opt("hasMore") as? Boolean
             val next = SyncWire.text(page, "nextCursor")
@@ -62,9 +59,16 @@ internal class SnapshotBootstrap(
             if (next != null) meta[CURSOR] = next
             else {
                 meta[COMPLETE] = TRUE
+                // A snapshot carries only the last chunk of the phone book.
+                meta[ContactsBootstrap.PENDING] = "1"
                 meta[DELTA_CURSOR] = baseline.toString()
             }
-            val decoded = SyncWire.decrypt(decryptor, events)
+            var decoded = SyncWire.decrypt(keys, events)
+            if (++pagesSinceRefresh >= KEY_REFRESH_PAGES && decoded.any { it.payload == null }) {
+                pagesSinceRefresh = 0
+                refreshKeys()
+                decoded = SyncWire.decrypt(keys, events)
+            }
             mirror.write {
                 if (first) replaceWithSnapshot(decoded, meta) else applyPage(decoded, meta, null)
             }
@@ -120,6 +124,7 @@ internal class SnapshotBootstrap(
 
     companion object {
         private const val PAGE = 100
+        private const val KEY_REFRESH_PAGES = 5
         private const val TOKEN = "snapshot.token"
         private const val CURSOR = "snapshot.cursor"
         private const val COMPLETE = "snapshot.complete"

@@ -1,13 +1,18 @@
 package com.autonomousone.messages.companion.sync
 
+import com.autonomousone.messages.companion.crypto.ContentKey
+import com.autonomousone.messages.companion.crypto.ContentKeyLookup
 import com.autonomousone.messages.companion.crypto.Decrypted
 import com.autonomousone.messages.companion.crypto.EventDecryptor
+import com.autonomousone.messages.companion.crypto.KeyKind
 import com.autonomousone.messages.companion.crypto.SyncEvent
+import com.autonomousone.messages.companion.crypto.jsonObject
 import com.autonomousone.messages.companion.crypto.safeInteger
 import com.autonomousone.messages.companion.data.MirrorEvent
 import com.autonomousone.messages.companion.net.ApiResult
 import com.autonomousone.messages.companion.net.CompanionApi
 import com.autonomousone.messages.security.EventCryptoPolicy
+import com.autonomousone.messages.security.MessageCrypto
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -18,6 +23,7 @@ interface SyncApi {
     suspend fun snapshotNext(token: String, cursor: String, limit: Int): ApiResult<JSONObject>
     suspend fun keyring(limit: Int): ApiResult<JSONObject>
     suspend fun keyGrants(after: Long, limit: Int): ApiResult<JSONObject>
+    suspend fun contactsEvents(beforeSequence: Long?, limit: Int): ApiResult<JSONObject>
     suspend fun ack(cursor: Long, replicaGeneration: String, snapshotVersion: Long): ApiResult<JSONObject>
 }
 
@@ -27,6 +33,7 @@ class CompanionSyncApi(private val api: CompanionApi) : SyncApi {
     override suspend fun snapshotNext(token: String, cursor: String, limit: Int) = api.snapshotNext(token, cursor, limit)
     override suspend fun keyring(limit: Int) = api.keyring(limit)
     override suspend fun keyGrants(after: Long, limit: Int) = api.keyGrants(after, limit)
+    override suspend fun contactsEvents(beforeSequence: Long?, limit: Int) = api.contactsEvents(beforeSequence, limit)
     override suspend fun ack(cursor: Long, replicaGeneration: String, snapshotVersion: Long) =
         api.ack(cursor, replicaGeneration, snapshotVersion)
 }
@@ -44,7 +51,11 @@ enum class SyncError {
     STORAGE,
 }
 
-internal class SyncFailure(val error: SyncError, val retryAfterMs: Long? = null) : Exception(error.name)
+internal class SyncFailure(
+    val error: SyncError,
+    val retryAfterMs: Long? = null,
+    val rateLimited: Boolean = false,
+) : Exception(error.name)
 
 internal class SyncRevoked : Exception()
 
@@ -54,7 +65,7 @@ internal fun ApiResult<JSONObject>.value(): JSONObject = when (this) {
     is ApiResult.Ok -> value
     ApiResult.Revoked -> throw SyncRevoked()
     ApiResult.SnapshotRequired -> throw SnapshotNeeded()
-    is ApiResult.Http -> throw SyncFailure(SyncError.SERVER, retryAfterMs)
+    is ApiResult.Http -> throw SyncFailure(SyncError.SERVER, retryAfterMs, rateLimited = status == 429)
     is ApiResult.Network -> throw SyncFailure(SyncError.NETWORK)
 }
 
@@ -115,14 +126,50 @@ internal object SyncWire {
         }
     }
 
-    /** Content events as the mirror takes them; one that cannot be trusted is left out. */
-    fun decrypt(decryptor: EventDecryptor, events: List<SyncEvent>): List<MirrorEvent> = events
-        .filter { it.type in EventCryptoPolicy.contentVersions }
-        .mapNotNull {
-            when (val result = decryptor.decrypt(it)) {
-                is Decrypted.Ok -> MirrorEvent(it, result.payload)
-                is Decrypted.Locked -> MirrorEvent(it, null)
-                is Decrypted.Invalid -> null
+    /** The device a key grant is addressed to, readable even in a version this build does not know. */
+    private fun addressee(event: SyncEvent): String? = runCatching {
+        jsonObject(MessageCrypto.unb64(event.ciphertext)).opt("deviceId") as? String
+    }.getOrNull()
+
+    /** The stream carries every device's grants; another device's cannot matter here. */
+    fun forDevice(events: List<SyncEvent>, deviceId: String): List<SyncEvent> = events.filterNot {
+        it.type in EventCryptoPolicy.keyVersions && addressee(it).let { to -> to != null && to != deviceId }
+    }
+
+    /**
+     * Content events as the mirror takes them; one that cannot be trusted is left out. Each key is
+     * read once per call.
+     *
+     * @throws SyncFailure with [SyncError.STORAGE] when the key store cannot answer: that says
+     * nothing about the event, which must not be stored as locked.
+     */
+    fun decrypt(keys: ContentKeyLookup, events: List<SyncEvent>): List<MirrorEvent> {
+        val read = HashMap<Pair<KeyKind, String>, ContentKey?>()
+        var unreadable = false
+        val decryptor = EventDecryptor { kind, keyId ->
+            val id = kind to keyId
+            if (!read.containsKey(id)) {
+                read[id] = try {
+                    keys.find(kind, keyId)
+                } catch (e: Exception) {
+                    unreadable = true
+                    throw e
+                }
             }
+            read[id]
         }
+        try {
+            return events.filter { it.type in EventCryptoPolicy.contentVersions }.mapNotNull {
+                val result = decryptor.decrypt(it)
+                if (unreadable) throw SyncFailure(SyncError.STORAGE)
+                when (result) {
+                    is Decrypted.Ok -> MirrorEvent(it, result.payload)
+                    is Decrypted.Locked -> MirrorEvent(it, null)
+                    is Decrypted.Invalid -> null
+                }
+            }
+        } finally {
+            read.values.forEach { it?.raw?.fill(0) }
+        }
+    }
 }

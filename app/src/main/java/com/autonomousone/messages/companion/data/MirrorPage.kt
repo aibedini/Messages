@@ -33,8 +33,8 @@ interface MirrorRows {
 
 /** What the sync engine needs of the mirror; [PhoneMirrorDao] implements it. */
 interface MirrorSyncStore {
-    /** Rows and [meta] (cursor) commit together. See [MirrorPage.apply] for the rest. */
-    suspend fun applyPage(events: List<MirrorEvent>, meta: Map<String, String>, notifyAfter: Long?): List<MirrorMessage>
+    /** Rows and [meta] (cursor) commit together. See [MirrorPage.write] for [notifyAfter]. */
+    suspend fun applyPage(events: List<MirrorEvent>, meta: Map<String, String>, notifyAfter: Long?)
 
     /** The first page of a snapshot replaces the replica in one transaction. */
     suspend fun replaceWithSnapshot(events: List<MirrorEvent>, meta: Map<String, String>)
@@ -68,21 +68,33 @@ object MirrorPage {
     private const val MAX_ARRIVED = 500
 
     /**
-     * A conversation the phone deleted keeps its rows; nothing of it is reported.
-     *
-     * With [notifyAfter], every message first made readable by an event after that sequence is also
-     * recorded under [ARRIVED] in the same transaction, whether or not it is unread yet: a later
-     * page can still read or delete it, or revive its conversation.
+     * [write], then which of its messages a user has not seen.
      *
      * @return the incoming messages that became readable for the first time and are still live and
-     * unread at the end of the page.
+     * unread at the end of the page. A conversation the phone deleted keeps its rows; nothing of it
+     * is reported.
      */
     suspend fun apply(
         rows: MirrorRows,
         events: List<MirrorEvent>,
         meta: Map<String, String>,
         notifyAfter: Long? = null,
-    ): List<MirrorMessage> {
+    ): List<MirrorMessage> = stillUnread(rows, write(rows, events, meta, notifyAfter))
+
+    /**
+     * With [notifyAfter], every message first made readable by an event after that sequence is also
+     * recorded under [ARRIVED] in the same transaction, whether or not it is unread yet: a later
+     * page can still read or delete it, or revive its conversation.
+     *
+     * @return the ids of the incoming messages that became readable for the first time.
+     */
+    suspend fun write(
+        store: MirrorRows,
+        events: List<MirrorEvent>,
+        meta: Map<String, String>,
+        notifyAfter: Long? = null,
+    ): List<String> {
+        val rows = PageCache(store)
         val candidates = mutableListOf<String>()
         val arrived = mutableListOf<String>()
         var contactsChanged = false
@@ -121,7 +133,7 @@ object MirrorPage {
             val all = (arrivedIds(rows.meta(ARRIVED)) + arrived).distinct().takeLast(MAX_ARRIVED)
             rows.putMeta(MirrorMeta(ARRIVED, JSONArray(all).toString()))
         }
-        return stillUnread(rows, candidates)
+        return candidates
     }
 
     internal fun arrivedIds(stored: String?): List<String> {
@@ -248,5 +260,39 @@ object MirrorPage {
             }
         }
         return MirrorProjector.title(row.address, row.contactName, book)
+    }
+}
+
+/** Reads each conversation and contact name once per page; writes go straight through. */
+private class PageCache(private val rows: MirrorRows) : MirrorRows by rows {
+    private val conversations = HashMap<String, MirrorConversation?>()
+    private val names = HashMap<String, String?>()
+
+    override suspend fun conversation(conversationId: String): MirrorConversation? =
+        if (conversations.containsKey(conversationId)) conversations[conversationId]
+        else rows.conversation(conversationId).also { conversations[conversationId] = it }
+
+    override suspend fun putConversation(row: MirrorConversation) {
+        rows.putConversation(row)
+        conversations[row.conversationId] = row
+    }
+
+    override suspend fun contactName(normalizedPhone: String): String? =
+        if (names.containsKey(normalizedPhone)) names[normalizedPhone]
+        else rows.contactName(normalizedPhone).also { names[normalizedPhone] = it }
+
+    override suspend fun putContact(row: MirrorContact) {
+        rows.putContact(row)
+        names.remove(row.normalizedPhone)
+    }
+
+    override suspend fun deleteContact(normalizedPhone: String) {
+        rows.deleteContact(normalizedPhone)
+        names.remove(normalizedPhone)
+    }
+
+    override suspend fun clearContacts() {
+        rows.clearContacts()
+        names.clear()
     }
 }

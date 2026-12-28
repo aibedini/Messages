@@ -35,23 +35,29 @@ class CompanionUnlinker(
      * ([com.autonomousone.messages.companion.net.ApiResult.Revoked]).
      */
     suspend fun unlink(deviceId: String?, notifyServer: Boolean = true) = mutex.withLock {
-        withContext(NonCancellable + Dispatchers.IO) {
-            if (!state.isCompanion) return@withContext
-            if (deviceId != null && state.deviceId != deviceId) return@withContext
-            state.markUnlinking()
-            barrier.cancelRunning()
-            if (notifyServer) endServerSession()
-            barrier.exclusive {
-                wipeMirror()
-                keys.wipe()
-                state.clear()
-            }
-        }
+        end(deviceId, notifyServer)
     }
 
-    /** At app start: finishes an unlink that a process death or a failed wipe interrupted. */
-    suspend fun resume() {
-        if (state.status.value == LinkStatus.UNLINKING) unlink(null)
+    /**
+     * Finishes an unlink that a process death or a failed wipe interrupted; otherwise does nothing.
+     * Run at app start and by each sync.
+     */
+    suspend fun resume() = mutex.withLock {
+        // Decided under the lock: a link made since the caller looked must not be ended.
+        if (state.status.value == LinkStatus.UNLINKING) end(null, notifyServer = true)
+    }
+
+    private suspend fun end(deviceId: String?, notifyServer: Boolean) = withContext(NonCancellable + Dispatchers.IO) {
+        if (!state.isCompanion) return@withContext
+        if (deviceId != null && state.deviceId != deviceId) return@withContext
+        state.markUnlinking()
+        barrier.cancelRunning()
+        if (notifyServer) endServerSession()
+        barrier.exclusive {
+            wipeMirror()
+            keys.wipe()
+            state.clear()
+        }
     }
 
     /** Best effort: unlinking must work offline. */

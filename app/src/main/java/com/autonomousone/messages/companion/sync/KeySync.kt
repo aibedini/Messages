@@ -6,7 +6,10 @@ import com.autonomousone.messages.companion.crypto.GrantResult
 import com.autonomousone.messages.companion.crypto.SyncEvent
 import com.autonomousone.messages.companion.data.MirrorKeyStore
 import com.autonomousone.messages.companion.data.MirrorMeta
+import com.autonomousone.messages.companion.net.ApiResult
 import com.autonomousone.messages.security.EventCryptoPolicy
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 
 /**
  * Installs the content keys the phone granted (port of `key-sync.ts`). A key cursor moves only when
@@ -17,19 +20,32 @@ internal class KeySync(
     private val opener: GrantOpener,
     private val mirror: Mirror,
     private val keys: MirrorKeyStore,
+    private val timeoutMs: Long,
 ) {
     /** True once a grant could not be installed. */
     var degraded = false
         private set
 
+    /**
+     * Once there are keys, messages can be read without this, so a request that hangs is given up
+     * after [timeoutMs]; the first keys are waited for.
+     */
+    private var bounded = false
+
     suspend fun refresh() {
+        bounded = !keys.isEmpty()
         keyring()
         grants()
     }
 
+    private suspend fun request(call: suspend () -> ApiResult<JSONObject>): JSONObject {
+        if (!bounded) return call().value()
+        return (withTimeoutOrNull(timeoutMs) { call() } ?: throw SyncFailure(SyncError.NETWORK)).value()
+    }
+
     /** The account keyring is small and whole in one page. */
     private suspend fun keyring() {
-        val page = api.keyring(KEYRING_LIMIT).value()
+        val page = request { api.keyring(KEYRING_LIMIT) }
         requireValid(page.opt("hasMore") == false)
         val events = SyncWire.events(page)
         SyncWire.requireSupported(events)
@@ -52,7 +68,7 @@ internal class KeySync(
     private suspend fun grants() {
         var cursor = mirror.store.meta(GRANT_CURSOR)?.toLong() ?: 0
         while (true) {
-            val page = api.keyGrants(cursor, GRANT_PAGE).value()
+            val page = request { api.keyGrants(cursor, GRANT_PAGE) }
             val events = SyncWire.events(page)
             if (events.isEmpty()) return
             val next = SyncWire.integer(page, "nextCursor")
@@ -94,7 +110,13 @@ internal class KeySync(
         try {
             mirror.write {
                 // Marked before the key is stored: a death in between must not skip the walk.
-                if (!keys.has(key.kind, key.keyId)) putMeta(MirrorMeta(RETRY_LOCKED, ""))
+                if (!keys.has(key.kind, key.keyId)) {
+                    // A walk under way is finished first, then run once more.
+                    val walk = meta(RETRY_LOCKED)
+                    if (walk == null) putMeta(MirrorMeta(RETRY_LOCKED, ""))
+                    else if (walk.isNotEmpty()) putMeta(MirrorMeta(WALK_AGAIN, "1"))
+                    if (key.scope in CONTACT_SCOPES) putMeta(MirrorMeta(ContactsBootstrap.PENDING, "1"))
+                }
                 keys.install(key)
             }
         } finally {
@@ -107,6 +129,12 @@ internal class KeySync(
         private const val GRANT_CURSOR = "keys.grantCursor"
         private const val KEYRING_LIMIT = 1000
         private const val GRANT_PAGE = 100
+
+        /** The account key's domain, and the conversation of an older phone's contacts grant. */
+        private val CONTACT_SCOPES = setOf("CONTACTS_READ", "contacts")
+
+        /** Set when a new key arrived while a walk was part way. */
+        const val WALK_AGAIN = "keys.retryAgain"
 
         /** Present while locked rows still have to be tried with a new key; holds the walk position. */
         const val RETRY_LOCKED = "keys.retryLocked"

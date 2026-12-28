@@ -2,6 +2,8 @@ package com.autonomousone.messages.companion
 
 import com.autonomousone.messages.companion.crypto.PinnedPrimary
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -47,5 +49,27 @@ class CompanionBarrierTest {
         unlink.await()
         assertTrue(second.await().isFailure)
         assertEquals(listOf("page 1", "wipe"), log)
+    } }
+
+    @Test fun theWipeWaitsForCancelledWorkToEnd(): Unit = runBlocking { withTimeout(20_000) {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val drain = async {
+            barrier.cancellable {
+                withContext(NonCancellable) {
+                    started.complete(Unit)
+                    release.await()
+                    log += "drain ended"
+                }
+            }
+        }
+        started.await()
+        state.markUnlinking()
+        val unlink = async { barrier.exclusive { log += "wipe" } }
+        repeat(5) { yield() }
+        release.complete(Unit)
+        unlink.await()
+        drain.await()
+        assertEquals(listOf("drain ended", "wipe"), log)
     } }
 }

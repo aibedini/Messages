@@ -12,6 +12,10 @@ internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore {
     val connection: Connection = DriverManager.getConnection("jdbc:sqlite::memory:")
     var headQueries = 0
     var lockedWalks = 0
+    /** Where each page of a locked walk began. */
+    val lockedAfter = mutableListOf<String?>()
+    var failWalk: (walk: Int) -> Boolean = { false }
+    var conversationQueries = 0
 
     init {
         val schema = File("schemas/com.autonomousone.messages.companion.data.PhoneMirrorDatabase/1.json")
@@ -27,8 +31,9 @@ internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore {
         }
     }
 
-    override suspend fun applyPage(events: List<MirrorEvent>, meta: Map<String, String>, notifyAfter: Long?) =
-        transaction { MirrorPage.apply(this, events, meta, notifyAfter) }
+    override suspend fun applyPage(events: List<MirrorEvent>, meta: Map<String, String>, notifyAfter: Long?) {
+        transaction { MirrorPage.write(this, events, meta, notifyAfter) }
+    }
 
     override suspend fun replaceWithSnapshot(events: List<MirrorEvent>, meta: Map<String, String>) {
         transaction {
@@ -36,12 +41,14 @@ internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore {
                 update(sql)
             }
             deleteMeta(MirrorPage.CONTACTS_FLOOR)
-            MirrorPage.apply(this, events, meta)
+            MirrorPage.write(this, events, meta)
         }
     }
 
     override suspend fun lockedEvents(after: String?, limit: Int): LockedPage {
         lockedWalks++
+        check(!failWalk(lockedWalks)) { "disk" }
+        lockedAfter += after
         return MirrorPage.lockedEvents(this, after, limit)
     }
 
@@ -148,7 +155,7 @@ internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore {
         query(LOCKED_MESSAGES_SQL, "after" to after, "limit" to limit) { it.message() }
 
     override suspend fun conversation(conversationId: String) =
-        query(CONVERSATION_SQL, "conversationId" to conversationId) { it.conversation() }.firstOrNull()
+        also { conversationQueries++ }.query(CONVERSATION_SQL, "conversationId" to conversationId) { it.conversation() }.firstOrNull()
 
     override suspend fun allConversations() = query("SELECT * FROM mirror_conversations") { it.conversation() }
 

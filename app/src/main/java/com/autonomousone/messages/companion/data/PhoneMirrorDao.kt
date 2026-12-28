@@ -87,18 +87,16 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows, MirrorSyncStore {
 
     // ── sync ─────────────────────────────────────────────────────────────
 
-    /** Rows and [meta] (cursor) commit together. See [MirrorPage.apply] for the result. */
+    /** Rows and [meta] (cursor) commit together. */
     @Transaction
-    override suspend fun applyPage(
-        events: List<MirrorEvent>,
-        meta: Map<String, String>,
-        notifyAfter: Long?,
-    ): List<MirrorMessage> = MirrorPage.apply(this, events, meta, notifyAfter)
+    override suspend fun applyPage(events: List<MirrorEvent>, meta: Map<String, String>, notifyAfter: Long?) {
+        MirrorPage.write(this, events, meta, notifyAfter)
+    }
 
     @Transaction
     override suspend fun replaceWithSnapshot(events: List<MirrorEvent>, meta: Map<String, String>) {
         clearForSnapshot()
-        MirrorPage.apply(this, events, meta)
+        MirrorPage.write(this, events, meta)
     }
 
     override suspend fun stillUnread(messageIds: List<String>): List<MirrorMessage> =
