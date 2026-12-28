@@ -34,7 +34,8 @@ two are never mixed.
    transaction notifications.
 5. Confirm with the phone's lock or biometrics.
 
-A message whose category you did not allow shows on the tablet as not readable.
+A message whose category you did not allow shows on the tablet as not readable. A
+**From now on** link does not list the older history it can never open.
 
 Conversations carry the contact name the phone shows for them, so those names reach the
 tablet even without the Contacts permission. The permission adds the phone's contact list.
@@ -62,6 +63,22 @@ tablet even without the Contacts permission. The permission adds the phone's con
 - **Reply from this tablet** (the "This tablet" line in the picker) does not send
   anything by itself: it puts the text into a draft in the tablet's own conversation,
   which goes from the tablet's own number.
+
+## Changing what the tablet may read
+
+On the phone, open **Settings** → **Linked devices** and choose **Manage** on the tablet.
+The tablet follows within a few minutes, when the app is opened again, or right after the
+server refuses something. It follows only what the phone signed.
+
+| Change | On the tablet |
+|---|---|
+| Contacts added | The phone book is loaded. |
+| Contacts removed | The stored contacts are deleted. Names the phone itself puts on conversations still show. |
+| Sending removed | The composer says that sending is not allowed. |
+| A code or bank category added | The phone uploads the recent history of that category again. |
+| A code or bank category removed | **Nothing is wiped.** Messages the tablet could already read stay readable, and it keeps the keys it was given. New ones show as not readable. To remove what is there, unlink and link again. |
+
+The history choice (**Full history** or **From now on**) cannot be changed with Manage.
 
 ## Unlinking
 
@@ -94,6 +111,10 @@ tablet even without the Contacts permission. The permission adds the phone's con
 - No phone groups beyond what the copied conversations show.
 - A long SMS sent during a call can show "Not sent" for a moment while the phone is
   still resending it. Check the phone before sending it again from the tablet.
+- Text typed on the tablet can be lost if the system closes the app just after you press
+  send, before the message is saved. It then appears nowhere; type it again.
+- Messages that arrive as part of a fresh full copy (the first sync, or one the server
+  asks for again) do not raise a notification.
 
 ## Phone-side changes that come with this feature
 
@@ -157,6 +178,17 @@ removed). Run each with both tablets unless it says otherwise.
 - [ ] The tablet's own SMS never appear in the Phone tab, and phone messages never
       appear in This tablet, including a contact who writes to both numbers.
 - [ ] With no link, both devices behave as before.
+
+### Changing access, outages, another phone
+
+- [ ] While linked, use **Manage** on the phone to remove Contacts: the tablet's stored
+      contacts go. Add Contacts again: they come back.
+- [ ] Use **Manage** to add the code permissions, then send the phone a code: the tablet
+      can read it. Remove them, send another: it is not readable; the earlier one still is.
+- [ ] Use **Manage** to remove sending: the tablet's composer says so and sends nothing.
+- [ ] Stop the server for a few minutes while the tablet is connected, then start it: the
+      tablet catches up by itself.
+- [ ] Unlink, then link the tablet to another phone: nothing of the first phone shows.
 
 ### Unlinking
 

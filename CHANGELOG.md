@@ -21,6 +21,10 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
   granted on the phone when you approve.
 - **A code never travels in a conversation preview.** When the phone republishes a conversation,
   the preview is left out if its last message is one the tablet or browser may not read.
+- **Changing a tablet's permissions with Manage takes effect on the tablet**, including removing
+  contacts. Messages it could already read stay readable.
+- **Unlinking on the tablet** does not remove it from the phone's list; the dialog now says to
+  remove it there too.
 - Needs GMweb server 0.22.0 and this version on both devices. Text only, and without Firebase push,
   so messages can arrive late while the tablet sleeps. See `docs/tablet-link.md`.
 
@@ -39,6 +43,9 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 - **Large contact books upload again**, split into parts the server accepts.
 - **A message held back by a call is no longer marked as failed** while it waits to be sent again.
+- **A sender you keep on this phone only, with a name instead of a number, is no longer uploaded**
+  by the history upload or its repair pass.
+- **Contact photos upload after messages**, so they never hold messages back.
 
 ---
 
