@@ -14,25 +14,44 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Removes the link and everything of the phone's from this tablet. The tablet's own SMS live
- * elsewhere and are not touched. The link state goes last, so an interrupted wipe can be run again.
+ * elsewhere and are not touched.
+ *
+ * [LinkStatus.UNLINKING] is saved first and the link state goes last, so an interrupted unlink stays
+ * an unlink and [resume] finishes it. The wipe holds [barrier], so no writer can follow it.
  */
 class CompanionUnlinker(
     private val state: CompanionState,
     private val keys: CompanionKeys,
+    private val barrier: CompanionBarrier,
     private val wipeMirror: suspend () -> Unit,
     private val api: (origin: String, token: () -> String?) -> CompanionApi,
 ) {
     private val mutex = Mutex()
 
-    /** @param notifyServer false when the server has already ended the link ([com.autonomousone.messages.companion.net.ApiResult.Revoked]). */
-    suspend fun unlink(notifyServer: Boolean = true) = mutex.withLock {
+    /**
+     * @param deviceId the tablet id of the link to end; another link is left alone, so a late
+     * revocation cannot wipe a newer one. Null means whatever is linked, for the user's own request.
+     * @param notifyServer false when the server has already ended the link
+     * ([com.autonomousone.messages.companion.net.ApiResult.Revoked]).
+     */
+    suspend fun unlink(deviceId: String?, notifyServer: Boolean = true) = mutex.withLock {
         withContext(NonCancellable + Dispatchers.IO) {
             if (!state.isCompanion) return@withContext
+            if (deviceId != null && state.deviceId != deviceId) return@withContext
+            state.markUnlinking()
+            barrier.cancelRunning()
             if (notifyServer) endServerSession()
-            wipeMirror()
-            keys.wipe()
-            state.clear()
+            barrier.exclusive {
+                wipeMirror()
+                keys.wipe()
+                state.clear()
+            }
         }
+    }
+
+    /** At app start: finishes an unlink that a process death or a failed wipe interrupted. */
+    suspend fun resume() {
+        if (state.status.value == LinkStatus.UNLINKING) unlink(null)
     }
 
     /** Best effort: unlinking must work offline. */
@@ -52,6 +71,7 @@ class CompanionUnlinker(
             instance ?: CompanionUnlinker(
                 state = CompanionState.get(app),
                 keys = AndroidCompanionKeys.get(app),
+                barrier = CompanionBarrier.get(app),
                 wipeMirror = { PhoneMirrorDatabase.get(app).erase() },
                 api = { origin, token -> CompanionApi(origin, token) },
             ).also { instance = it }

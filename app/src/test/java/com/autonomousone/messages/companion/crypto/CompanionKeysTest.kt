@@ -27,6 +27,9 @@ class CompanionKeysTest {
 
     private val store = MemoryRows()
 
+    /** As pairing does. */
+    private fun created() = SoftwareCompanionKeys(store).apply { createIdentity() }
+
     /** The server's own import of a raw point, see `verifyP256` in GMweb-API/src/pairingRoutes.js. */
     private fun serverVerifies(keys: CompanionKeys, data: ByteArray, signature: ByteArray): Boolean {
         val prefix = "3059301306072a8648ce3d020106082a8648ce3d030107034200"
@@ -46,7 +49,7 @@ class CompanionKeysTest {
     }
 
     @Test fun identityHasTheWireShapes() {
-        val keys = SoftwareCompanionKeys(store)
+        val keys = created()
         assertTrue(Regex("tablet-[0-9a-f]{32}").matches(keys.deviceId))
         for (public in listOf(keys.signingPublicB64, keys.encryptionPublicB64)) {
             val bytes = MessageCrypto.unb64(public)
@@ -58,7 +61,7 @@ class CompanionKeysTest {
     }
 
     @Test fun signatureIsDerTheServerAccepts() {
-        val keys = SoftwareCompanionKeys(store)
+        val keys = created()
         val data = "GMweb-Pairing-v1:challenge\n".toByteArray()
         val signature = keys.sign(data)
         assertEquals(0x30.toByte(), signature[0])
@@ -67,7 +70,7 @@ class CompanionKeysTest {
     }
 
     @Test fun encryptionKeyOpensAPhoneGrant() {
-        val keys = SoftwareCompanionKeys(store)
+        val keys = created()
         val root = CryptoFixtures.pair()
         val point = MessageCrypto.unb64(keys.encryptionPublicB64)
         val raw = MessageCrypto.randomKey()
@@ -77,7 +80,7 @@ class CompanionKeysTest {
     }
 
     @Test fun identitySurvivesReloadAndWipeReplacesIt() {
-        val first = SoftwareCompanionKeys(store)
+        val first = created()
         val id = first.deviceId
         val again = SoftwareCompanionKeys(store)
         assertEquals(id, again.deviceId)
@@ -86,18 +89,24 @@ class CompanionKeysTest {
 
         again.wipe()
         assertEquals(null, store.rows)
+        try {
+            again.deviceId
+            fail("a new identity appeared outside pairing")
+        } catch (_: IllegalStateException) { }
+        assertEquals(null, store.rows)
+        again.createIdentity()
         assertNotEquals(id, again.deviceId)
     }
 
     @Test fun returnedPrivateBytesAreACopy() {
-        val keys = SoftwareCompanionKeys(store)
+        val keys = created()
         val copy = keys.encryptionPrivateRaw()
         copy.fill(0)
         assertTrue(keys.encryptionPrivateRaw().any { it != 0.toByte() })
     }
 
     @Test fun damagedStorageFailsClosedInsteadOfReplacingTheKeys() {
-        SoftwareCompanionKeys(store).deviceId
+        created()
         val broken = store.rows!! - "encryptionPrivate"
         store.rows = broken
         try {
@@ -110,6 +119,10 @@ class CompanionKeysTest {
     @Test fun unsavedKeysAreNeverHandedOut() {
         store.failSave = true
         val keys = SoftwareCompanionKeys(store)
+        try {
+            keys.createIdentity()
+            fail("saved on a full disk")
+        } catch (_: IllegalStateException) { }
         repeat(2) {
             try {
                 keys.deviceId

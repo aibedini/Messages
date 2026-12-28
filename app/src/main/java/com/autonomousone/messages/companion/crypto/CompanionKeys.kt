@@ -21,6 +21,8 @@ interface CompanionKeys {
     fun sign(data: ByteArray): ByteArray
     /** A fresh copy of the 32-byte scalar; the caller zeroes it. */
     fun encryptionPrivateRaw(): ByteArray
+    /** Creates the identity unless one is stored. Only pairing calls it. */
+    fun createIdentity()
     fun wipe()
 }
 
@@ -34,9 +36,10 @@ interface KeyStoreRows {
 }
 
 /**
- * Software P-256 pairs: HPKE needs the raw scalar, which the Keystore never gives out. Created on
- * first use and handed out only once saved. Damaged storage throws; it is never silently replaced,
- * because the server and the phone know the old keys.
+ * Software P-256 pairs: HPKE needs the raw scalar, which the Keystore never gives out. Created only
+ * by [createIdentity] and handed out only once saved. Using keys that are absent or damaged throws;
+ * they are never silently replaced, because the server and the phone know the old ones, and a wiped
+ * tablet must stay without any.
  */
 open class SoftwareCompanionKeys(private val store: KeyStoreRows) : CompanionKeys {
     private var cached: Map<String, String>? = null
@@ -62,6 +65,14 @@ open class SoftwareCompanionKeys(private val store: KeyStoreRows) : CompanionKey
     override fun encryptionPrivateRaw(): ByteArray = MessageCrypto.unb64(row(ENCRYPTION_PRIVATE))
 
     @Synchronized
+    override fun createIdentity() {
+        if (cached != null || store.load() != null) return
+        val created = create()
+        store.save(created)
+        cached = created
+    }
+
+    @Synchronized
     override fun wipe() {
         cached = null
         store.clear()
@@ -72,15 +83,9 @@ open class SoftwareCompanionKeys(private val store: KeyStoreRows) : CompanionKey
 
     private fun rows(): Map<String, String> {
         cached?.let { return it }
-        val stored = store.load()
-        if (stored != null) {
-            check(ROWS.all { !stored[it].isNullOrEmpty() }) { "Stored device keys are invalid; reset and pair again" }
-            return stored.also { cached = it }
-        }
-        return create().also {
-            store.save(it)
-            cached = it
-        }
+        val stored = checkNotNull(store.load()) { "This device has no keys; pair first" }
+        check(ROWS.all { !stored[it].isNullOrEmpty() }) { "Stored device keys are invalid; reset and pair again" }
+        return stored.also { cached = it }
     }
 
     private fun create(): Map<String, String> {

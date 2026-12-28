@@ -18,6 +18,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.autonomousone.messages.classification.SpamHeuristicRescan
 import com.autonomousone.messages.companion.CompanionState
+import com.autonomousone.messages.companion.CompanionUnlinker
+import com.autonomousone.messages.companion.LinkStatus
 import com.autonomousone.messages.diagnostics.DebugFrameMetrics
 import com.autonomousone.messages.diagnostics.DebugStrictMode
 import com.autonomousone.messages.diagnostics.DiagnosticsPreferences
@@ -54,7 +56,9 @@ class MessagesApp : Application() {
         super.onCreate()
         Holders.init(this)
         // First: it publishes the link flag that the gateway and sync guards read.
-        CompanionState.get(this)
+        if (CompanionState.get(this).status.value == LinkStatus.UNLINKING) {
+            diagnosticsScope.launch { runCatching { CompanionUnlinker.get(this@MessagesApp).resume() } }
+        }
         DiagnosticLog.initialize(this)
         com.autonomousone.messages.evechat.EveChatSession.get(this).install()
         com.autonomousone.messages.sms.SmsCallHoldWorker.resumeIfNeeded(this)

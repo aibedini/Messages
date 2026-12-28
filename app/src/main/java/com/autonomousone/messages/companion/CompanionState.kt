@@ -8,7 +8,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class LinkStatus { NONE, LINKED }
+/** [UNLINKING]: the wipe has been decided and is not finished; it can only end in [NONE]. */
+enum class LinkStatus { NONE, LINKED, UNLINKING }
 
 /** Everything a verified pairing produces. [pinned]'s device id is this tablet's. */
 data class LinkRecord(
@@ -22,23 +23,41 @@ data class LinkRecord(
 /** [KeyStoreRows] that can say whether a set is stored without reading it. */
 interface LinkRows : KeyStoreRows {
     fun present(): Boolean
+
+    /** Whether [markUnlinking] was saved. Reads no secret. */
+    fun unlinking(): Boolean
+
+    /** One durable write that keeps the rows. [save] and [clear] remove the mark. */
+    fun markUnlinking()
 }
 
 /**
  * Whether this install is a tablet linked to a phone, and what it needs to talk to the server.
  *
  * The link is one set of rows written as a unit, so it is either whole or absent: a process death
- * during pairing leaves [LinkStatus.NONE]. [isCompanion] never touches the Keystore and is safe on
- * the main thread; every other member reads sealed values, so call them off it. A link whose values
- * cannot be read stays LINKED (the gateway must stay off) and reports nulls.
+ * during pairing leaves [LinkStatus.NONE]. [isCompanion] and [isLinked] never touch the Keystore
+ * and are safe on the main thread; every other member reads sealed values, so call them off it. A
+ * link whose values cannot be read stays LINKED (the gateway must stay off) and reports nulls.
+ *
+ * [isCompanion] keeps the gateway off, also while unlinking. Syncing, sending and key use are allowed
+ * only while [isLinked], and writes to the mirror only through [CompanionBarrier].
  */
 class CompanionState(private val rows: LinkRows, private val onStatus: (LinkStatus) -> Unit = {}) {
 
-    private val mutable = MutableStateFlow(if (rows.present()) LinkStatus.LINKED else LinkStatus.NONE)
+    private val mutable = MutableStateFlow(
+        when {
+            !rows.present() -> LinkStatus.NONE
+            rows.unlinking() -> LinkStatus.UNLINKING
+            else -> LinkStatus.LINKED
+        },
+    )
     private var cached: LinkRecord? = null
 
     val status: StateFlow<LinkStatus> = mutable.asStateFlow()
-    val isCompanion: Boolean get() = mutable.value == LinkStatus.LINKED
+    val isCompanion: Boolean get() = mutable.value != LinkStatus.NONE
+    val isLinked: Boolean get() = mutable.value == LinkStatus.LINKED
+
+    fun isLinkedAs(deviceId: String): Boolean = isLinked && this.deviceId == deviceId
 
     init {
         onStatus(mutable.value)
@@ -53,6 +72,7 @@ class CompanionState(private val rows: LinkRows, private val onStatus: (LinkStat
 
     @Synchronized
     fun link(record: LinkRecord) {
+        check(mutable.value != LinkStatus.UNLINKING) { "An unlink is not finished" }
         try {
             rows.save(encode(record))
         } catch (e: Exception) {
@@ -61,6 +81,14 @@ class CompanionState(private val rows: LinkRows, private val onStatus: (LinkStat
         }
         cached = record
         publish(LinkStatus.LINKED)
+    }
+
+    /** Saved before anything is told or wiped, so a process death cannot bring the link back. */
+    @Synchronized
+    fun markUnlinking() {
+        if (mutable.value == LinkStatus.NONE) return
+        rows.markUnlinking()
+        publish(LinkStatus.UNLINKING)
     }
 
     @Synchronized
@@ -119,7 +147,7 @@ class CompanionState(private val rows: LinkRows, private val onStatus: (LinkStat
 
         fun get(context: Context): CompanionState = instance ?: synchronized(this) {
             instance ?: CompanionState(PreferencesRows(context.applicationContext, "companion_state")) {
-                processLinked = it == LinkStatus.LINKED
+                processLinked = it != LinkStatus.NONE
             }.also { instance = it }
         }
     }

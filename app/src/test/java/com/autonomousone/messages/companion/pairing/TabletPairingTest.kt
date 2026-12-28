@@ -30,7 +30,7 @@ class TabletPairingTest {
         override fun load() = rows
         override fun save(rows: Map<String, String>) { this.rows = rows }
         override fun clear() { rows = null }
-    })
+    }).apply { createIdentity() }
     private var blocker: LinkBlocker? = null
     private var mirrorWipes = 0
     private val pairing = TabletPairing(

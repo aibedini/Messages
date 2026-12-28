@@ -27,8 +27,14 @@ internal class PreferencesRows(private val context: Context, private val file: S
 
     override fun present(): Boolean = prefs.all.isNotEmpty()
 
+    override fun unlinking(): Boolean = prefs.getBoolean(UNLINKING, false)
+
+    override fun markUnlinking() {
+        check(prefs.edit().putBoolean(UNLINKING, true).commit()) { "Unlink could not be recorded" }
+    }
+
     override fun load(): Map<String, String>? {
-        val all = prefs.all
+        val all = prefs.all.filterKeys { it != UNLINKING }
         if (all.isEmpty()) return null
         return all.mapValues { (_, sealed) ->
             checkNotNull(SecureStore.decrypt(sealed as String)) { "Stored secrets cannot be read" }
@@ -44,7 +50,12 @@ internal class PreferencesRows(private val context: Context, private val file: S
     }
 
     override fun clear() {
-        prefs.all.values.forEach { SecureStore.forget(it as String) }
+        prefs.all.values.filterIsInstance<String>().forEach(SecureStore::forget)
         check(prefs.edit().clear().commit()) { "Secrets could not be removed" }
+    }
+
+    private companion object {
+        /** A plain flag beside the sealed rows: it must be readable when the Keystore is not. */
+        const val UNLINKING = "unlinking"
     }
 }

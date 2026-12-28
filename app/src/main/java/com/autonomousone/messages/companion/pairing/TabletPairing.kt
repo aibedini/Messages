@@ -96,6 +96,7 @@ class TabletPairing(
         // A new link starts from nothing: no key or row of an earlier or interrupted one survives.
         keys.wipe()
         wipeMirror()
+        keys.createIdentity()
 
         val anonymous = api(origin) { null }
         val request = JSONObject()
