@@ -19,6 +19,8 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 - **Notifications for phone messages**, also with the app closed and after a restart.
 - **You choose what the tablet may read**: history, contacts, one-time codes and bank messages are
   granted on the phone when you approve.
+- **A code never travels in a conversation preview.** When the phone republishes a conversation,
+  the preview is left out if its last message is one the tablet or browser may not read.
 - Needs GMweb server 0.22.0 and this version on both devices. Text only, and without Firebase push,
   so messages can arrive late while the tablet sleeps. See `docs/tablet-link.md`.
 

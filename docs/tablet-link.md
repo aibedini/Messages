@@ -36,6 +36,9 @@ two are never mixed.
 
 A message whose category you did not allow shows on the tablet as not readable.
 
+Conversations carry the contact name the phone shows for them, so those names reach the
+tablet even without the Contacts permission. The permission adds the phone's contact list.
+
 ## How it works
 
 - The phone encrypts messages, contacts and SIM settings before uploading them. The

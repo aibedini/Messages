@@ -394,7 +394,8 @@ object GatewayEventFactory {
         conversationId: String,
         displayName: String?,
         address: String,
-        lastMessagePreview: String,
+        /** Null omits the field: a replica keeps the preview it has. */
+        lastMessagePreview: String?,
         lastMessageDirection: String,
         lastMessageAt: Long,
         unreadCount: Int,
@@ -434,7 +435,7 @@ object GatewayEventFactory {
         conversationId: String,
         displayName: String?,
         address: String,
-        lastMessagePreview: String,
+        lastMessagePreview: String?,
         lastMessageDirection: String,
         lastMessageAt: Long,
         unreadCount: Int,
@@ -466,12 +467,12 @@ object GatewayEventFactory {
             .put("senderKind", naming.senderKind)
             .put("namingVersion", SenderNaming.VERSION)
             .put("address", naming.address)
-            .put("lastMessagePreview", lastMessagePreview)
             .put("lastMessageDirection", lastMessageDirection)
             .put("lastMessageAt", lastMessageAt)
             .put("unreadCount", unreadCount)
             .put("pinned", pinned)
             .put("archived", archived)
+        if (lastMessagePreview != null) payload.put("lastMessagePreview", lastMessagePreview)
         if (androidThreadId > 0L) payload.put("androidThreadId", androidThreadId)
         when (preferredSim) {
             PreferredSimPayload.Absent -> Unit

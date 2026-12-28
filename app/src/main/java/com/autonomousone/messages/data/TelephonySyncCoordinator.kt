@@ -1502,13 +1502,12 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
      * unchanged: it still carries only ids, sequence and crypto metadata, so a SIM choice is not
      * visible to anything that can read the transport but not the ciphertext.
      *
-     * ## Why it does not go through the message firewall
+     * ## The message text in it
      *
-     * [enqueueCloudEvent] applies [com.autonomousone.messages.security.SensitiveMessageFirewall] to
-     * MESSAGE CONTENT. This event carries no message content at all — the preview is the snippet
-     * already published with the conversation — so there is nothing for the firewall to classify, and
-     * routing it through would either need a fake sender/body or would silently drop a legitimate
-     * preference change. Message-bearing upserts keep using the firewall path unchanged.
+     * The preview is the newest message's text, and this event is sealed with the ordinary key that
+     * every linked device can read. So it does not go through [enqueueCloudEvent], which would
+     * withhold the whole event and drop a legitimate preference change; instead [summaryPreview]
+     * classifies the text and leaves it out when the message path would protect or withhold it.
      *
      * @return true when the durable event row was queued.
      */
@@ -1541,7 +1540,7 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
                     conversation.rawAddress,
                     conversation.normalizedAddress
                 ),
-                lastMessagePreview = conversation.snippet,
+                lastMessagePreview = summaryPreview(conversation),
                 lastMessageDirection = direction,
                 lastMessageAt = conversation.lastMessageDate,
                 unreadCount = conversation.unreadCount,
@@ -1690,6 +1689,20 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
         return db.gatewayEventOutboxDao().insertOrIgnore(encrypted) != -1L
     }
 
+    /** The preview a summary under the ordinary key may carry; null leaves the text out. */
+    private suspend fun summaryPreview(conversation: ConversationEntity): String? {
+        val latest = db.messageDao().newestActiveForThread(conversation.threadId) ?: return null
+        return com.autonomousone.messages.security.SummaryPreview.text(
+            snippet = conversation.snippet,
+            latestBody = latest.body,
+            sender = SenderIdentity.eventAddress(latest.rawAddress, latest.normalizedAddress),
+            localOnlySenders = messagingPrefs.localOnlySenders,
+            syncAllowlist = messagingPrefs.syncAllowlistSenders,
+            financialPolicy = messagingPrefs.financialNotificationPolicy,
+            ambiguityMode = messagingPrefs.ambiguityMode
+        )
+    }
+
     private suspend fun publishConversationSummary(
         threadId: Long,
         conversationId: String,
@@ -1704,7 +1717,7 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
                 conversation.rawAddress,
                 conversation.normalizedAddress
             ),
-            lastMessagePreview = conversation.snippet,
+            lastMessagePreview = summaryPreview(conversation),
             lastMessageDirection = direction,
             lastMessageAt = conversation.lastMessageDate,
             unreadCount = conversation.unreadCount,
@@ -2777,7 +2790,9 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
                     enqueueCloudEvent(
                         source = snap.latest.source,
                         providerId = snap.latest.providerId,
-                        sender = snap.latest.normalizedAddress,
+                        // The raw address: a branded sender has no normalized one, and the
+                        // firewall must still see who sent it.
+                        sender = SenderIdentity.eventAddress(snap.latest.rawAddress, snap.latest.normalizedAddress),
                         body = snap.latest.body,
                     ) {
                         GatewayEventFactory.conversationUpserted(
