@@ -1954,7 +1954,8 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
 
         val checkpoint = db.cloudHistoryCheckpointDao().get(entity.source) ?: newCheckpoint(entity.source, generation)
         val ordinal = checkpoint.nextOrdinal
-        val attempt = enqueueCloudEvent(entity.source, entity.providerId, entity.normalizedAddress, entity.body) {
+        val sender = SenderIdentity.eventAddress(entity.rawAddress, entity.normalizedAddress)
+        val attempt = enqueueCloudEvent(entity.source, entity.providerId, sender, entity.body) {
             GatewayEventFactory.messageCreated(
                 source = entity.source,
                 providerId = entity.providerId,
@@ -2028,7 +2029,8 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
      */
     internal suspend fun enqueueReconciled(row: MirrorReconcileRow): Boolean {
         val direction = cloudMessageDirection(row.type) ?: return false
-        enqueueCloudEvent(row.source, row.providerId, row.normalizedAddress, row.body) {
+        val sender = SenderIdentity.eventAddress(row.rawAddress, row.normalizedAddress)
+        enqueueCloudEvent(row.source, row.providerId, sender, row.body) {
             GatewayEventFactory.messageCreated(
                 source = row.source,
                 providerId = row.providerId,
@@ -2797,8 +2799,8 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
                     ) {
                         GatewayEventFactory.conversationUpserted(
                             conversationId = snap.conversationId,
-                            displayName = contactNameFor(snap.latest.normalizedAddress),
-                            address = snap.latest.normalizedAddress,
+                            displayName = contactNameFor(snap.latest.rawAddress, snap.latest.normalizedAddress),
+                            address = SenderIdentity.eventAddress(snap.latest.rawAddress, snap.latest.normalizedAddress),
                             lastMessagePreview = snap.latest.body,
                             lastMessageDirection = direction,
                             lastMessageAt = snap.latest.date,
