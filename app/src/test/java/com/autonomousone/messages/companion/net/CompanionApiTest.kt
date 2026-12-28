@@ -2,6 +2,7 @@ package com.autonomousone.messages.companion.net
 
 import com.autonomousone.messages.companion.FakeHttpsServer
 import com.autonomousone.messages.companion.Reply
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -13,6 +14,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class CompanionApiTest {
@@ -165,5 +167,24 @@ class CompanionApiTest {
         assertEquals(listOf(ApiResult.Revoked), api.openSse().toList())
         reply = Reply(200, "<html/>", mapOf("Content-Type" to "text/html"))
         assertEquals(listOf(ApiResult.Http(200, null, null)), api.openSse().toList())
+    }
+
+    @Test
+    fun printingAResultNeverShowsItsBody() = runBlocking {
+        reply = Reply(body = """{"token":"secret-token"}""")
+        val result = api.complete(JSONObject())
+        assertEquals("secret-token", (result as ApiResult.Ok).value.getString("token"))
+        assertEquals("Ok", result.toString())
+    }
+
+    @Test
+    fun theTokenIsReadOffTheCallersThread() {
+        val main = Executors.newSingleThreadExecutor { Thread(it, "caller-thread") }.asCoroutineDispatcher()
+        main.use {
+            val readOn = mutableListOf<String>()
+            val api = CompanionApi(server.origin, { readOn += Thread.currentThread().name; "t" }, server.client)
+            runBlocking(main) { api.sync(0) }
+            assertTrue(readOn.toString(), readOn.isNotEmpty() && readOn.none { "caller-thread" in it })
+        }
     }
 }

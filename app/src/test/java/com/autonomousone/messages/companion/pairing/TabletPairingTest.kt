@@ -13,6 +13,17 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
+import com.autonomousone.messages.security.MessageCrypto
+import com.autonomousone.messages.companion.crypto.PinnedPrimary
+import com.autonomousone.messages.companion.crypto.CryptoFixtures
+import com.autonomousone.messages.companion.LinkRecord
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -212,5 +223,77 @@ class TabletPairingTest {
         val after = gmweb.server.requests.size
         Thread.sleep(200)
         assertEquals(after, gmweb.server.requests.size)
+    }
+
+    @Test
+    fun onlyCapabilitiesThePhoneSignedAreKept() {
+        gmweb.completeCapabilities = listOf("READ_MESSAGES", "SEND_MESSAGES", "MANAGE_DEVICES", "READ_OTP")
+        pair()
+        assertEquals(setOf("READ_MESSAGES", "SEND_MESSAGES"), state.capabilities)
+    }
+
+    @Test
+    fun aSignedCertificateForAnotherDevicesKeysIsRejected() {
+        val other = CryptoFixtures.point(CryptoFixtures.pair()).let(MessageCrypto::b64)
+        for (field in listOf("signingPublicKey", "encryptionPublicKey")) {
+            gmweb.pendingPolls = 0
+            gmweb.alterSignedCertificate = { it.put(field, other) }
+            assertEquals(field, PairingFailure.CERTIFICATE, failure(pair()))
+            assertNothingStored()
+        }
+    }
+
+    @Test
+    fun twoPairingsAtOnceMakeOneLink() = runBlocking {
+        val second = TabletPairing(
+            keys, state, { blocker }, { mirrorWipes++ },
+            api = { origin, token -> CompanionApi(origin, token, gmweb.server.client) },
+            pollMs = 1,
+        )
+        gmweb.pendingPolls = 20
+        val ends = withTimeout(20_000) {
+            listOf(pairing, second).map { async { it.start(gmweb.server.origin).toList().last() } }.awaitAll()
+        }
+        assertEquals(
+            setOf(PairingStage.Linked, PairingStage.Failed(PairingFailure.ALREADY_LINKED)),
+            ends.toSet(),
+        )
+        assertEquals(1, gmweb.server.requests.count { it.path == "/api/v1/pairing/session" })
+        assertEquals(1, mirrorWipes)
+    }
+
+    @Test
+    fun aLinkThatAppearsWhilePairingIsNotReplaced() {
+        gmweb.beforeComplete = {
+            state.link(
+                LinkRecord("https://other.example", "other-token", "{}", emptySet(),
+                    PinnedPrimary("tablet-other", "root", "https://other.example", 1, "hash", "enc")),
+            )
+        }
+        assertEquals(PairingFailure.ALREADY_LINKED, failure(pair()))
+        assertEquals("other-token", state.token())
+        assertEquals("DELETE", gmweb.server.requests.last().method)
+    }
+
+    @Test
+    fun theServerSessionIsEndedEvenWhenPairingIsCancelled(): Unit = runBlocking {
+        val ended = CountDownLatch(1)
+        gmweb.onUnlink = { ended.countDown() }
+        lateinit var job: Job
+        rows.onSave = {
+            job.cancel()
+            error("cancelled while storing")
+        }
+        job = launch(start = CoroutineStart.LAZY) { pairing.start(gmweb.server.origin).toList() }
+        withTimeout(20_000) { job.join() }
+        assertTrue(ended.await(10, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun anImpossiblePortIsAnAddressError() {
+        val id = keys.deviceId
+        assertEquals(PairingFailure.BAD_ADDRESS, failure(pair("https://gmweb.example:99999")))
+        assertEquals(id, keys.deviceId)
+        assertEquals(0, mirrorWipes)
     }
 }

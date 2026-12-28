@@ -1,5 +1,10 @@
 package com.autonomousone.messages.companion.pairing
 
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.NonCancellable
 import android.content.Context
 import com.autonomousone.messages.companion.CompanionGate
 import com.autonomousone.messages.companion.CompanionState
@@ -73,7 +78,9 @@ class TabletPairing(
     /** Ends with [PairingStage.Linked] or [PairingStage.Failed]; cancel the collection to give up. */
     fun start(serverUrl: String): Flow<PairingStage> = channelFlow {
         val end = try {
-            pair(serverUrl) { send(it) }
+            send(PairingStage.Preparing)
+            // One pairing at a time: a second one would wipe the keys the first is signing with.
+            running.withLock { pair(serverUrl) { send(it) } }
             PairingStage.Linked
         } catch (e: CancellationException) {
             throw e
@@ -88,17 +95,18 @@ class TabletPairing(
     }.flowOn(Dispatchers.IO)
 
     private suspend fun pair(serverUrl: String, emit: suspend (PairingStage) -> Unit) {
-        emit(PairingStage.Preparing)
         if (state.isCompanion) fail(PairingFailure.ALREADY_LINKED)
         checkBlocker()
         val origin = GmwebServerProfile.profileOf(serverUrl)?.origin ?: fail(PairingFailure.BAD_ADDRESS)
+
+        // Refused here, before anything is touched, if the address cannot be requested at all.
+        val anonymous = runCatching { api(origin) { null } }.getOrNull() ?: fail(PairingFailure.BAD_ADDRESS)
 
         // A new link starts from nothing: no key or row of an earlier or interrupted one survives.
         keys.wipe()
         wipeMirror()
         keys.createIdentity()
 
-        val anonymous = api(origin) { null }
         val request = JSONObject()
             .put("webDeviceId", keys.deviceId)
             .put("webSigningPublicKey", keys.signingPublicB64)
@@ -154,25 +162,30 @@ class TabletPairing(
             val capabilities = strings(completed.getJSONArray("capabilities")) intersect
                 strings(certificate.getJSONArray("capabilities"))
             if (READ_MESSAGES !in capabilities) fail(PairingFailure.SERVER)
-            checkBlocker()
-            state.link(
-                LinkRecord(
-                    serverOrigin = origin,
-                    token = token,
-                    certificate = certificateText,
-                    capabilities = capabilities,
-                    pinned = PinnedPrimary(
-                        deviceId = keys.deviceId,
-                        rootSpkiB64 = rootKey,
-                        webOrigin = certificate.getString("webOrigin"),
-                        trustSequence = certificate.getLong("trustSequence"),
-                        transcriptHash = transcriptHash,
-                        encryptionPublicKeyB64 = keys.encryptionPublicB64,
-                    ),
+            val record = LinkRecord(
+                serverOrigin = origin,
+                token = token,
+                certificate = certificateText,
+                capabilities = capabilities,
+                pinned = PinnedPrimary(
+                    deviceId = keys.deviceId,
+                    rootSpkiB64 = rootKey,
+                    webOrigin = certificate.getString("webOrigin"),
+                    trustSequence = certificate.getLong("trustSequence"),
+                    transcriptHash = transcriptHash,
+                    encryptionPublicKeyB64 = keys.encryptionPublicB64,
                 ),
             )
+            CompanionGate.exclusiveRole {
+                if (state.isCompanion) fail(PairingFailure.ALREADY_LINKED)
+                checkBlocker()
+                state.link(record)
+            }
         } catch (e: Exception) {
-            runCatching { api(origin) { token }.unlink() }
+            // Also when the collector gave up: the server must not keep a session nobody holds.
+            withContext(NonCancellable) {
+                runCatching { withTimeoutOrNull(CLEANUP_TIMEOUT_MS) { api(origin) { token }.unlink() } }
+            }
             throw e
         }
     }
@@ -288,6 +301,10 @@ class TabletPairing(
     companion object {
         private const val DEVICE_TYPE = PairingCapabilityContract.DEVICE_TYPE_ANDROID_TABLET
         private const val READ_MESSAGES = "READ_MESSAGES"
+        private const val CLEANUP_TIMEOUT_MS = 10_000L
+
+        /** Process-wide: every instance shares the keys and the link. */
+        private val running = Mutex()
 
         fun create(context: Context): TabletPairing {
             val app = context.applicationContext

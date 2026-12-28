@@ -1,5 +1,6 @@
 package com.autonomousone.messages.companion.net
 
+import kotlinx.coroutines.withContext
 import com.autonomousone.messages.gateway.GmwebServerProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -23,7 +24,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
 sealed interface ApiResult<out T> {
-    data class Ok<T>(val value: T) : ApiResult<T>
+    data class Ok<T>(val value: T) : ApiResult<T> {
+        /** A body can hold the device token or message data: it is never printed. */
+        override fun toString() = "Ok"
+    }
 
     /** The server itself ended the link. Nothing else may be read as that. */
     data object Revoked : ApiResult<Nothing>
@@ -40,7 +44,7 @@ sealed interface ApiResult<out T> {
 class CompanionApi(
     baseUrl: String,
     private val token: () -> String?,
-    client: OkHttpClient = OkHttpClient(),
+    client: OkHttpClient = sharedClient,
 ) {
     private val base: HttpUrl = requireNotNull(GmwebServerProfile.profileOf(baseUrl)) {
         "The server address must be an https origin"
@@ -108,9 +112,9 @@ class CompanionApi(
     suspend fun createCommand(body: JSONObject) = post("api/v1/commands", body)
 
     suspend fun command(id: String) =
-        execute(request(base.newBuilder().addPathSegments("api/v1/commands").addPathSegment(id).build(), true).get())
+        execute { request(base.newBuilder().addPathSegments("api/v1/commands").addPathSegment(id).build(), true).get() }
 
-    suspend fun unlink() = execute(request(url("api/v1/linked-session"), true).delete())
+    suspend fun unlink() = execute { request(url("api/v1/linked-session"), true).delete() }
 
     /**
      * One `Ok` per data frame, heartbeats included. Ends after [ApiResult.Revoked] or a failure, or
@@ -165,14 +169,16 @@ class CompanionApi(
         }
 
     private suspend fun get(path: String, vararg query: Pair<String, String?>, authorized: Boolean = true) =
-        execute(request(url(path, *query), authorized).get())
+        execute { request(url(path, *query), authorized).get() }
 
     private suspend fun post(path: String, body: JSONObject, authorized: Boolean = true) =
-        execute(request(url(path), authorized).post(body.toString().toByteArray().toRequestBody(JSON)))
+        execute { request(url(path), authorized).post(body.toString().toByteArray().toRequestBody(JSON)) }
 
-    private suspend fun execute(builder: Request.Builder): ApiResult<JSONObject> =
-        suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(builder.build())
+    /** [builder] runs on IO: reading the token may go to the Keystore. */
+    private suspend fun execute(builder: () -> Request.Builder): ApiResult<JSONObject> {
+        val request = withContext(Dispatchers.IO) { builder().build() }
+        return suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) = continuation.resume(ApiResult.Network(e))
@@ -188,6 +194,7 @@ class CompanionApi(
                 }
             })
         }
+    }
 
     private fun result(response: Response): ApiResult<JSONObject> {
         if (!response.isSuccessful) return failure(response)
@@ -213,6 +220,9 @@ class CompanionApi(
     private fun jsonOrNull(text: String): JSONObject? = runCatching { JSONObject(text) }.getOrNull()
 
     private companion object {
+        /** One connection pool and dispatcher for every instance. */
+        val sharedClient by lazy { OkHttpClient() }
+
         val JSON = "application/json".toMediaType()
 
         /** The server sends a heartbeat every 20 s; three missed ones mean a dead connection. */

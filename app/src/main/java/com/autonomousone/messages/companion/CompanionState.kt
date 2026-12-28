@@ -18,7 +18,9 @@ data class LinkRecord(
     val certificate: String,
     val capabilities: Set<String>,
     val pinned: PinnedPrimary,
-)
+) {
+    override fun toString() = "LinkRecord(token and keys not shown)"
+}
 
 /** [KeyStoreRows] that can say whether a set is stored without reading it. */
 interface LinkRows : KeyStoreRows {
@@ -144,6 +146,11 @@ class CompanionState(private val rows: LinkRows, private val onStatus: (LinkStat
             private set
 
         @Volatile private var instance: CompanionState? = null
+
+        /** Test seam for the entry points that look the state up through [get]. */
+        internal fun install(state: CompanionState?) {
+            instance = state
+        }
 
         fun get(context: Context): CompanionState = instance ?: synchronized(this) {
             instance ?: CompanionState(PreferencesRows(context.applicationContext, "companion_state")) {

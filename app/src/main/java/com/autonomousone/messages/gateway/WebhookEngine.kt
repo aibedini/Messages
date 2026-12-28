@@ -1,5 +1,6 @@
 package com.autonomousone.messages.gateway
 
+import com.autonomousone.messages.companion.CompanionState
 import android.content.Context
 import android.util.Log
 import com.autonomousone.messages.messaging.MessagingPreferences
@@ -58,6 +59,8 @@ object WebhookEngine {
 
     /** Local webhook dispatch for incoming SMS (best-effort, never critical). */
     fun sendLocalWebhook(context: Context, sms: Sms) {
+        // A linked tablet sends nothing of its own anywhere on the gateway's behalf.
+        if (CompanionState.get(context).isCompanion) return
         val prefs = GatewayPreferences(context)
         val webhookUrl = prefs.webhookUrl.trim()
 
@@ -124,6 +127,8 @@ object WebhookEngine {
         threadId: Long,
         status: String,
     ) {
+        // A linked tablet sends nothing of its own anywhere on the gateway's behalf.
+        if (CompanionState.get(context).isCompanion) return
         val prefs = GatewayPreferences(context)
         val webhookUrl = prefs.webhookUrl.trim()
         val skip = WebhookDispatchPolicy.configurationSkip(
@@ -168,6 +173,8 @@ object WebhookEngine {
      * sms_received; no retry queue, no new foreground service. Code-only logs.
      */
     fun sendVisibilityWebhook(context: Context, address: String, hidden: Boolean) {
+        // A linked tablet sends nothing of its own anywhere on the gateway's behalf.
+        if (CompanionState.get(context).isCompanion) return
         val prefs = GatewayPreferences(context)
         val webhookUrl = prefs.webhookUrl.trim()
 

@@ -20,6 +20,10 @@ class FakeGmwebPairing : AutoCloseable {
     var expired = false
     var tamperQr: (JSONObject) -> Unit = {}
     var tamperCertificate: (JSONObject) -> Unit = {}
+    /** Applied before the phone signs, so the signature stays good. */
+    var alterSignedCertificate: (JSONObject) -> Unit = {}
+    var completeCapabilities = listOf("READ_MESSAGES", "SEND_MESSAGES")
+    var onUnlink: () -> Unit = {}
     var tamperChallenge: (JSONObject) -> Unit = {}
     var completeReply: ((JSONObject) -> Reply)? = null
     var beforeComplete: () -> Unit = {}
@@ -34,7 +38,7 @@ class FakeGmwebPairing : AutoCloseable {
         "/api/v1/pairing/status" -> status()
         "/api/v1/pairing/challenge" -> challenge()
         "/api/v1/pairing/complete" -> complete(JSONObject(request.body))
-        "/api/v1/linked-session" -> json(JSONObject().put("ok", true))
+        "/api/v1/linked-session" -> json(JSONObject().put("ok", true)).also { onUnlink() }
         else -> Reply(404)
     }
 
@@ -66,6 +70,7 @@ class FakeGmwebPairing : AutoCloseable {
             .put("issuedAt", System.currentTimeMillis()).put("expiresAt", System.currentTimeMillis() + 60_000)
             .put("pairingTranscriptHash", transcript.getString("transcriptHash"))
             .put("pairingSessionId", "session-1").put("apiOrigin", server.origin).put("webOrigin", server.origin)
+        alterSignedCertificate(cert)
         cert.put("rootSignature", CryptoFixtures.sign(root, PairingProtocol.certificate(cert).toByteArray()))
         tamperCertificate(cert)
         certificate = cert.toString()
@@ -95,7 +100,7 @@ class FakeGmwebPairing : AutoCloseable {
         return json(
             JSONObject().put("ok", true).put("deviceId", body.getString("deviceId"))
                 .put("deviceType", "ANDROID_TABLET")
-                .put("capabilities", JSONArray(listOf("READ_MESSAGES", "SEND_MESSAGES")))
+                .put("capabilities", JSONArray(completeCapabilities))
                 .put("token", "device-token"),
         )
     }

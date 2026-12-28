@@ -181,6 +181,24 @@ class RegistrationManager(
         }
     }
 
+    /**
+     * Records an enrollment the server accepted, unless this device became a linked tablet while the
+     * request was in flight.
+     */
+    internal fun commitEnrollment(deviceId: String): Boolean = CompanionGate.exclusiveRole {
+        if (CompanionGate.blocksPrimaryRole(context)) {
+            lastFailureReason = "linked_tablet"
+            return@exclusiveRole false
+        }
+        prefs.gatewayId = deviceId
+        prefs.identityRegistered = true
+        // Legacy bookkeeping: keep the heartbeat flow working with
+        // no server-issued token (marked with the v2 sentinel).
+        prefs.gatewayToken = LEGACY_TOKEN_SENTINEL
+        prefs.isRegistered = true
+        true
+    }
+
     private fun fingerprint(base64Spki: String): String =
         MessageDigest.getInstance("SHA-256")
             .digest(android.util.Base64.decode(base64Spki, android.util.Base64.DEFAULT))
@@ -245,12 +263,7 @@ class RegistrationManager(
                     }
                     if (setupClaim != null) check(JSONObject(result.data).optString("role") == "PRIMARY_TRUST_AGENT")
                     val deviceId = prefs.stableDeviceId(context)
-                    prefs.gatewayId = deviceId
-                    prefs.identityRegistered = true
-                    // Legacy bookkeeping: keep the heartbeat flow working with
-                    // no server-issued token (marked with the v2 sentinel).
-                    prefs.gatewayToken = LEGACY_TOKEN_SENTINEL
-                    prefs.isRegistered = true
+                    if (!commitEnrollment(deviceId)) return@withContext false
                     lastFailureReason = null
 
                     onLog("✅ Device identity enrolled: ${deviceId.take(8)}…")

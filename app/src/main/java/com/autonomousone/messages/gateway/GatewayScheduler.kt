@@ -1,5 +1,6 @@
 package com.autonomousone.messages.gateway
 
+import com.autonomousone.messages.companion.CompanionState
 import android.content.Context
 import android.util.Log
 import androidx.work.CoroutineWorker
@@ -57,12 +58,16 @@ object GatewayScheduler {
              * Never repeated — a duplicate SMS is irreversible (mission §78).
              */
             data object SkipPossiblyAlreadySent : Decision
+
+            /** Queued by the gateway's REST route before this device became a linked tablet. */
+            data object SkipLinkedTablet : Decision
         }
 
-        fun decide(entry: Entry?): Decision = when {
+        fun decide(entry: Entry?, linkedTablet: Boolean = false): Decision = when {
             entry == null -> Decision.SkipNotScheduled
             entry.status != "scheduled" -> Decision.SkipNotScheduled
             entry.submittedOnce -> Decision.SkipPossiblyAlreadySent
+            linkedTablet -> Decision.SkipLinkedTablet
             else -> Decision.Send
         }
     }
@@ -319,7 +324,8 @@ object GatewayScheduler {
             val current = GatewayScheduler.get(applicationContext, scheduleId)
             // The at-most-once rule lives in ScheduledSendGate so it is unit-tested rather than
             // reasoned about here.
-            when (ScheduledSendGate.decide(current)) {
+            val linkedTablet = CompanionState.get(applicationContext).isCompanion
+            when (ScheduledSendGate.decide(current, linkedTablet)) {
                 ScheduledSendGate.Decision.SkipNotScheduled ->
                     return Result.success() // cancelled, already sent, or already failed
 
@@ -335,6 +341,14 @@ object GatewayScheduler {
                             status = "failed",
                             failedReason = REASON_INTERRUPTED_AFTER_SUBMIT
                         )
+                    )
+                    return Result.success()
+                }
+
+                ScheduledSendGate.Decision.SkipLinkedTablet -> {
+                    GatewayScheduler.update(
+                        applicationContext,
+                        requireNotNull(current).copy(status = "failed", failedReason = "linked_tablet")
                     )
                     return Result.success()
                 }
