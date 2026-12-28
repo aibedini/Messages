@@ -34,7 +34,7 @@ Messages, contacts and SIM settings are encrypted on the phone before upload and
 
 The tablet notifies you about new phone messages, showing the sender and the text and marked as from your phone. The notification is private on a locked screen: when Android is set to hide sensitive content there, it shows only "New message". App lock does not hide notification content in the notification shade. Messages the app classifies as spam are not notified. A separate quiet notification, without message content, shows that the tablet is linked.
 
-Unlinking on the tablet deletes the copied messages and contacts, unsent messages, link keys and these notifications from the tablet. The tablet's own SMS stay. If you unlink on the phone, or the link expires, the tablet deletes the same data the next time it reaches the server. Clearing application data or uninstalling also deletes it. Data already on your server is kept or deleted by that server.
+Unlinking on the tablet deletes the copied messages and contacts, unsent messages, link keys and these notifications from the tablet. The tablet's own SMS stay. If you unlink on the phone, or the link expires, the tablet deletes the same data the next time it reaches the server. Clearing application data or uninstalling also deletes it. Unlinking on the tablet does not remove it from the phone's Linked devices list; remove it there as well. Data already on your server is kept or deleted by that server.
 
 ## Control and deletion
 

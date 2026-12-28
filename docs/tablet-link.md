@@ -67,8 +67,9 @@ tablet even without the Contacts permission. The permission adds the phone's con
 
 - **From the tablet:** Settings → Link to phone → **Unlink this tablet…**. The phone's
   messages, contacts, unsent messages and link keys are deleted from the tablet. The
-  tablet's own SMS stay. If the tablet cannot reach the server, also unlink it on the
-  phone.
+  tablet's own SMS stay. This does **not** remove the tablet from the phone's list: the
+  phone alone holds that list, so also remove the tablet there (Settings → Linked
+  devices).
 - **From the phone:** Settings → Linked devices → unlink the tablet. The tablet deletes
   the same data the next time it reaches the server.
 
@@ -159,8 +160,9 @@ removed). Run each with both tablets unless it says otherwise.
 
 ### Unlinking
 
-- [ ] Unlink on the tablet: the Phone tab and its notifications go away, the tablet's
-      own SMS stay, and the phone no longer lists the tablet.
+- [ ] Unlink on the tablet: the dialog says to remove the tablet on the phone too. The
+      Phone tab and its notifications go away and the tablet's own SMS stay. Remove the
+      tablet on the phone.
 - [ ] Unlink on the phone while the tablet is closed: within about 15 minutes (or on
       next open) the tablet has deleted the phone's data.
 - [ ] Unlink on the tablet while offline, then unlink it on the phone.

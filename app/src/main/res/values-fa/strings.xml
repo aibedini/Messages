@@ -874,7 +874,7 @@
     <string name="link_since">زمان پیوند</string>
     <string name="link_unlink">قطع پیوند این تبلت…</string>
     <string name="link_unlink_title">پیوند این تبلت قطع شود؟</string>
-    <string name="link_unlink_message">از این تبلت پاک می‌شود: پیام‌ها و مخاطبان گوشی، پیام‌هایی که هنوز از راه گوشی ارسال نشده‌اند، و کلیدهای این پیوند.\n\nباقی می‌ماند: پیامک‌های خود تبلت و همه‌چیز در گوشی.</string>
+    <string name="link_unlink_message">از این تبلت پاک می‌شود: پیام‌ها و مخاطبان گوشی، پیام‌هایی که هنوز از راه گوشی ارسال نشده‌اند، و کلیدهای این پیوند.\n\nباقی می‌ماند: پیامک‌های خود تبلت و همه‌چیز در گوشی.\n\nاین تبلت همچنان در فهرست گوشی می‌ماند. آن را در گوشی هم حذف کنید: تنظیمات ← «\u2066Linked devices\u2069».</string>
     <string name="link_unlink_confirm">قطع پیوند</string>
     <string name="link_unlinking">در حال قطع پیوند…</string>
     <string name="link_unlink_failed">قطع پیوند کامل نشد. دوباره تلاش کنید.</string>
