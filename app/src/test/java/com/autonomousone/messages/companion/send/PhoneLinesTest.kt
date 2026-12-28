@@ -21,6 +21,7 @@ private const val NOW = 1_000_000_000_000L
 class PhoneLinesTest {
     private val state = CompanionState(MemoryRows())
     private var clock = NOW
+    private var device = CryptoFixtures.DEVICE
     private val revoked = mutableListOf<String>()
 
     private var telemetry: ApiResult<JSONObject> = ApiResult.Ok(telemetry(NOW - 1_000, sim("x", "a", true), sim("y", "b", false)))
@@ -30,7 +31,7 @@ class PhoneLinesTest {
         CompanionBarrier(state),
         openSession = {
             if (!state.isLinked) null else LinesSession(
-                CryptoFixtures.DEVICE,
+                device,
                 object : LinesApi {
                     override suspend fun telemetry() = telemetry
                     override suspend fun phoneStatus() = status
@@ -90,6 +91,24 @@ class PhoneLinesTest {
         assertEquals(2, aged.lines.size)
         assertEquals(Freshness.STALE, aged.freshness)
         assertEquals(Presence.UNKNOWN, aged.presence)
+    }
+
+    @Test fun linesThatCouldNotBeReadAgainAreNeverFresh() {
+        refresh()
+        telemetry = ApiResult.Network(IOException())
+        val read = refresh()
+        assertEquals(2, read.lines.size)
+        assertEquals("the status alone does not vouch for them", Freshness.STALE, read.freshness)
+    }
+
+    @Test fun thePreviousLinksLinesAreNeverReturned() {
+        refresh()
+        state.clear()
+        assertTrue(lines.current().lines.isEmpty())
+        val other = CryptoFixtures.Tablet().pinned()
+        state.link(LinkRecord(CryptoFixtures.ORIGIN, "token", "{}", emptySet(), other))
+        device = "another-device"
+        assertTrue(lines.current().lines.isEmpty())
     }
 
     @Test fun withoutAStatusTheReportTimeDecides() {

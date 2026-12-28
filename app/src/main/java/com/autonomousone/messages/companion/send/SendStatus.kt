@@ -32,13 +32,13 @@ enum class SendStatus {
     companion object {
         /** `Telephony.Sms.STATUS` values the phone reports. */
         private const val DELIVERED_STATUS = 0
-        private const val PENDING_STATUS = 32
+        internal const val PENDING_STATUS = 32
         internal const val FAILED_STATUS = 64
 
         /**
          * One status from the two sources, ported from `sendEvidence.ts`: the synced [message] is what
-         * the phone and carrier did and outranks the command, except while it only says "pending" and
-         * the command is further on.
+         * the phone and carrier did and outranks the command. A "pending" message means the phone has
+         * it, so the status never falls back to waiting.
          *
          * @param row null once the synced message has replaced it.
          */
@@ -55,15 +55,42 @@ enum class SendStatus {
                 null -> command ?: WAITING_CONNECTION
                 FAILED_STATUS -> FAILED
                 DELIVERED_STATUS -> DELIVERED
-                PENDING_STATUS -> command?.takeIf { it != WAITING_CONNECTION } ?: WAITING_PHONE
+                PENDING_STATUS -> if (command == SENT) SENT else PHONE_SENDING
                 else -> SENT
             }
-            val canRetry = row != null &&
-                if (message != null) message.status == FAILED_STATUS else row.state == OutboxState.FAILED
-            return SendStatusView(status, canRetry, row?.errorCode.takeIf { status == FAILED })
+            return SendStatusView(status, retryOf(row, message), row?.errorCode.takeIf { status == FAILED })
         }
+
+        private fun retryOf(row: MirrorOutbox?, message: MirrorMessage?): CanRetry {
+            if (row == null || (message != null && message.status != FAILED_STATUS)) return CanRetry.NO
+            // The phone's own answer to the command: nothing was handed to the radio.
+            if (row.state == OutboxState.FAILED && row.errorCode in NEVER_LEFT_RESULTS) return CanRetry.YES
+            return when {
+                message != null || (row.state == OutboxState.FAILED && row.errorCode == MESSAGE_FAILED) ->
+                    CanRetry.AFTER_CONFIRMATION
+                row.state == OutboxState.FAILED -> CanRetry.YES
+                else -> CanRetry.NO
+            }
+        }
+
+        /** [MirrorOutbox.errorCode] of a row whose synced message says the phone's send failed. */
+        internal const val MESSAGE_FAILED = "MESSAGE_FAILED"
+
+        /** Command results the phone gives when it never handed the message to the radio. */
+        internal val NEVER_LEFT_RESULTS = setOf("SMS_SEND_FAILED", "SIM_NOT_AVAILABLE", "UNSUPPORTED_COMMAND_TYPE")
     }
 }
 
-/** @property canRetry true only when the phone surely did not send, so a new send cannot be a second SMS. */
-data class SendStatusView(val status: SendStatus, val canRetry: Boolean, val errorCode: String? = null)
+/** Whether a failed send may be made again. */
+enum class CanRetry {
+    NO,
+    /** The message surely never left the phone. */
+    YES,
+    /**
+     * The phone reported a failure, which does not prove nothing was sent (a part of a long message,
+     * the carrier, a resend after a call). Ask the user before sending again.
+     */
+    AFTER_CONFIRMATION,
+}
+
+data class SendStatusView(val status: SendStatus, val canRetry: CanRetry, val errorCode: String? = null)

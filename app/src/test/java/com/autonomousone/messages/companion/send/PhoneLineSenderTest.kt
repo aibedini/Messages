@@ -61,6 +61,7 @@ class PhoneLineSenderTest {
 
     init {
         state.link(LinkRecord(CryptoFixtures.ORIGIN, "token", "{}", emptySet(), CryptoFixtures.Tablet().pinned()))
+        server.now = { clock }
         conversation()
     }
 
@@ -99,6 +100,20 @@ class PhoneLineSenderTest {
     private fun flush(with: PhoneLineSender = sender) = runBlocking { with.flush() }
     private fun row(id: String) = runBlocking { db.outbox(id) }
     private fun rows() = runBlocking { db.allOutbox() }
+    private fun view(id: String) = runBlocking {
+        val row = db.outbox(id)!!
+        SendStatus.of(row, SendMatch.match(db.allOutbox(), messages())[id])
+    }
+
+    private suspend fun messages() = db.allOutbox().flatMap {
+        db.sendCandidates(it.clientMessageId, it.commandId, it.conversationId, it.body, it.createdAt - 120_000)
+    }.distinct()
+
+    /** A message the phone's SMS store wrote: it may carry neither id. */
+    private fun unnamed(messageId: String, status: Int = -1, at: Long = clock, command: String? = null) = runBlocking {
+        db.putMessage(MirrorMessage(messageId, "c1", "out", "hello", at, status, originCommandId = command))
+    }
+
     private fun synced(clientId: String, status: Int = -1) = runBlocking {
         db.putMessage(MirrorMessage("m-$clientId", "c1", "out", "hello", 60, status, clientMessageId = clientId))
     }
@@ -285,7 +300,7 @@ class PhoneLineSenderTest {
         val id = queue()
         server.beforePost = { ApiResult.Http(400, "bad", null) }
         flush()
-        assertTrue(SendStatus.of(row(id), null).canRetry)
+        assertEquals(CanRetry.YES, SendStatus.of(row(id), null).canRetry)
         server.beforePost = { null }
         assertTrue(runBlocking { sender.retry(id) })
         assertFalse("once", runBlocking { sender.retry(id) })
@@ -306,7 +321,7 @@ class PhoneLineSenderTest {
         flush()
         val view = SendStatus.of(row(id), null)
         assertEquals(SendStatus.FAILED, view.status)
-        assertFalse(view.canRetry)
+        assertEquals(CanRetry.NO, view.canRetry)
         assertFalse(runBlocking { sender.retry(id) })
         assertEquals(1, rows().size)
     }
@@ -315,7 +330,7 @@ class PhoneLineSenderTest {
         val id = queue()
         server.keyAnswer = ApiResult.Http(404, "primary_command_key_unavailable", null)
         flush()
-        assertTrue(SendStatus.of(row(id), null).canRetry)
+        assertEquals(CanRetry.YES, SendStatus.of(row(id), null).canRetry)
         assertTrue(server.posts.isEmpty())
     }
 
@@ -351,15 +366,15 @@ class PhoneLineSenderTest {
 
     @Test fun onlyASendThePhoneSurelyNeverMadeMayBeRetried() {
         for (sure in listOf("SMS_SEND_FAILED", "SIM_NOT_AVAILABLE", "UNSUPPORTED_COMMAND_TYPE", "deferred: x", "protocol_error: y")) {
-            assertTrue(sure, failedWith("FAILED", sure).canRetry)
+            assertEquals(sure, CanRetry.YES, failedWith("FAILED", sure).canRetry)
         }
         for (unsure in listOf("COMMAND_INTERRUPTED_AFTER_SUBMIT", "eyJ2IjoxfQ", null)) {
             val view = failedWith("FAILED", unsure)
             assertEquals(SendStatus.FAILED, view.status)
-            assertFalse("$unsure", view.canRetry)
+            assertEquals("$unsure", CanRetry.NO, view.canRetry)
         }
-        assertTrue(failedWith("EXPIRED", null).canRetry)
-        assertFalse("claimed", failedWith("EXPIRED", null, claims = 1).canRetry)
+        assertEquals(CanRetry.YES, failedWith("EXPIRED", null).canRetry)
+        assertEquals("claimed", CanRetry.NO, failedWith("EXPIRED", null, claims = 1).canRetry)
     }
 
     @Test fun aCommandTheServerForgotIsUnconfirmed() {
@@ -367,7 +382,7 @@ class PhoneLineSenderTest {
         flush()
         server.commands.clear()
         flush()
-        assertFalse(SendStatus.of(row(id), null).canRetry)
+        assertEquals(CanRetry.NO, SendStatus.of(row(id), null).canRetry)
         assertEquals(SendStatus.FAILED, SendStatus.of(row(id), null).status)
         assertEquals(1, server.posts.size)
     }
@@ -379,7 +394,7 @@ class PhoneLineSenderTest {
         clock += DAY
         assertTrue(flush())
         assertTrue(server.posts.isEmpty())
-        assertTrue(SendStatus.of(row(id), null).canRetry)
+        assertEquals(CanRetry.YES, SendStatus.of(row(id), null).canRetry)
     }
 
     @Test fun anOldMessageTheServerNeverGotIsPostedDeadAndFails() {
@@ -390,7 +405,7 @@ class PhoneLineSenderTest {
         clock += DAY
         flush()
         assertEquals("already expired for the phone", 1L, server.posts.last().getLong("expiresAt"))
-        assertTrue(SendStatus.of(row(id), null).canRetry)
+        assertEquals(CanRetry.YES, SendStatus.of(row(id), null).canRetry)
     }
 
     @Test fun anOldMessageTheServerDidGetFollowsThatCommand() {
@@ -416,17 +431,160 @@ class PhoneLineSenderTest {
         assertEquals(1, server.posts.size)
     }
 
-    @Test fun aMessageThePhoneReportsFailedKeepsItsRowForRetry() {
+    @Test fun aFailureAfterPendingKeepsTheRowAndNeedsTheUsersWord() {
         val id = queue()
         flush()
+        server.commands.values.single().state = "COMPLETED"
+        synced(id, status = 32)
+        flush()
+        assertEquals("a pending message does not take the row's place", 1, rows().size)
+        assertEquals(SendStatus.SENT, view(id).status)
         synced(id, status = 64)
         flush()
-        val message = runBlocking { db.messageByClientId(id) }
-        assertTrue(SendStatus.of(row(id), message).canRetry)
+        assertEquals(SendStatus.FAILED, view(id).status)
+        assertEquals(CanRetry.AFTER_CONFIRMATION, view(id).canRetry)
+        assertFalse(runBlocking { sender.retry(id) })
+        assertTrue(runBlocking { sender.retry(id, confirmed = true) })
+        assertNotEquals(id, rows().single().clientMessageId)
+    }
+
+    @Test fun aPendingMessageShowsThePhoneSendingEvenOnAFailedRow() {
+        val id = queue()
+        flush()
         synced(id, status = 32)
-        assertFalse("the phone is trying again", runBlocking { sender.retry(id) })
+        flush()
+        assertEquals("the command is still followed", SendStatus.PHONE_SENDING, view(id).status)
+        server.commands.values.single().run { state = "FAILED"; result = null }
+        flush()
+        assertEquals(SendStatus.PHONE_SENDING, view(id).status)
+        assertEquals(CanRetry.NO, view(id).canRetry)
+    }
+
+    @Test fun whatThePhoneRefusedOutrightNeedsNoConfirmationWhenItsRowSaysFailed() {
+        val id = queue()
+        flush()
+        server.commands.values.single().run { state = "FAILED"; result = "SMS_SEND_FAILED" }
+        flush()
         synced(id, status = 64)
-        assertTrue(runBlocking { sender.retry(id) })
+        flush()
+        assertEquals(CanRetry.YES, view(id).canRetry)
+    }
+
+    // ── a synced message without the client id ──
+
+    @Test fun theCommandIdFindsTheMessage() {
+        queue()
+        flush()
+        unnamed("m1", command = server.commands.values.single().id, at = 1)
+        flush()
+        assertTrue(rows().isEmpty())
+    }
+
+    @Test fun theOnlySameTextAfterThePressIsTheMessage() {
+        val id = queue()
+        unnamed("early", at = NOW - 121_000)
+        flush()
+        assertEquals("too old to be it", listOf(id), rows().map { it.clientMessageId })
+        unnamed("m1", at = NOW - 119_000)
+        flush()
+        assertTrue(rows().isEmpty())
+    }
+
+    @Test fun twoSameTextsMatchNothing() {
+        queue()
+        flush()
+        unnamed("m1")
+        unnamed("m2")
+        flush()
+        assertEquals(1, rows().size)
+    }
+
+    @Test fun oneMessageTwoRowsCouldClaimIsLeftAlone() {
+        queue()
+        queue()
+        flush()
+        unnamed("m1")
+        flush()
+        assertEquals(2, rows().size)
+    }
+
+    @Test fun aRowNeverPostedIsNotTakenForAnotherMessage() {
+        unnamed("m1")
+        server.keyAnswer = ApiResult.Network(IOException())
+        val id = queue()
+        flush()
+        assertEquals(listOf(id), rows().map { it.clientMessageId })
+    }
+
+    // ── nothing waits forever ──
+
+    private fun afterExpiry(serverState: String, claims: Int = 0): String {
+        val id = queue()
+        flush()
+        server.commands.values.last().run { state = serverState; claimGeneration = claims }
+        clock += DAY + 4 * 60_000
+        flush()
+        assertEquals("$serverState within the margin", CanRetry.NO, view(id).canRetry)
+        assertNotEquals(SendStatus.FAILED, view(id).status)
+        clock += 2 * 60_000
+        flush()
+        assertEquals(serverState, SendStatus.FAILED, view(id).status)
+        assertEquals("EXPIRED", view(id).errorCode)
+        return id
+    }
+
+    @Test fun aCommandNobodyClaimedInItsLifeMayBeRetried() {
+        assertEquals(CanRetry.YES, view(afterExpiry("QUEUED")).canRetry)
+    }
+
+    @Test fun aClaimedCommandThatWentQuietMayOnlyBeDiscarded() {
+        for (serverState in listOf("DELIVERED_TO_AGENT", "EXECUTING")) {
+            val id = afterExpiry(serverState, claims = 1)
+            assertEquals(serverState, CanRetry.NO, view(id).canRetry)
+            assertTrue(serverState, runBlocking { sender.discard(id) })
+        }
+    }
+
+    @Test fun aTabletClockAheadOfTheServerDoesNotExpireAHealthyCommand() {
+        server.now = { clock - 3_600_000 }
+        val id = queue()
+        flush()
+        clock += DAY + 30 * 60_000
+        flush()
+        assertEquals("the server still lets the phone claim it", SendStatus.WAITING_PHONE, view(id).status)
+    }
+
+    // ── network and the saved payload ──
+
+    @Test fun thePassStopsAskingAtTheFirstNetworkFailure() {
+        queue("one")
+        queue("two")
+        flush()
+        server.statusAnswer = ApiResult.Network(IOException())
+        val before = server.statusFetches
+        queue("three")
+        val posts = server.posts.size
+        flush()
+        assertEquals(before + 1, server.statusFetches)
+        assertEquals("nor posts", posts, server.posts.size)
+    }
+
+    @Test fun aSavedPayloadIsNeverOverwritten() {
+        val id = queue()
+        val racing = object : SendApi by server {
+            override suspend fun commandKey() = server.commandKey().also {
+                db.putOutbox(db.outbox(id)!!.copy(payload = "saved", idempotencyKey = "key", targetAgentId = "phone-0"))
+            }
+        }
+        flush(
+            PhoneLineSender(
+                barrier, db, { lines }, { SendSession(CryptoFixtures.DEVICE, racing, true, true) },
+                {}, {}, { clock }, { "x" },
+            ),
+        )
+        assertEquals("saved", server.posts.single().getString("payload"))
+        assertEquals("key", server.posts.single().getString("idempotencyKey"))
+        assertEquals("saved", row(id)!!.payload)
     }
 
     // ── discard, unlink, revoke ──

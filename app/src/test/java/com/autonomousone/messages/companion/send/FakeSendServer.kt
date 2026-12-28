@@ -13,7 +13,7 @@ internal class FakeSendServer : SendApi {
     var phoneKey: KeyPair = CryptoFixtures.pair()
     var phoneId = "phone-1"
 
-    class Command(val id: String, val body: JSONObject) {
+    class Command(val id: String, val body: JSONObject, val createdAt: Long) {
         var state = "QUEUED"
         var result: String? = null
         var claimGeneration = 0
@@ -30,6 +30,9 @@ internal class FakeSendServer : SendApi {
     var loseReply = false
     var keyAnswer: ApiResult<JSONObject>? = null
     var statusAnswer: ApiResult<JSONObject>? = null
+    var statusFetches = 0
+    /** The server's clock, which need not be the tablet's. */
+    var now: () -> Long = { 0 }
 
     override suspend fun commandKey(): ApiResult<JSONObject> {
         keyFetches++
@@ -51,7 +54,7 @@ internal class FakeSendServer : SendApi {
         ) {
             return ApiResult.Http(409, "idempotency_key_reused", null)
         }
-        val command = existing ?: Command("cmd-${commands.size + 1}", JSONObject(body.toString()))
+        val command = existing ?: Command("cmd-${commands.size + 1}", JSONObject(body.toString()), now())
             .also { commands[key] = it }
         if (loseReply) return ApiResult.Network(IOException("reply lost"))
         return ApiResult.Ok(
@@ -60,12 +63,14 @@ internal class FakeSendServer : SendApi {
     }
 
     override suspend fun command(id: String): ApiResult<JSONObject> {
+        statusFetches++
         statusAnswer?.let { return it }
         val command = commands.values.firstOrNull { it.id == id }
             ?: return ApiResult.Http(404, "command_not_found", null)
         return ApiResult.Ok(
             JSONObject().put("id", id).put("state", command.state)
-                .put("result", command.result ?: JSONObject.NULL).put("claimGeneration", command.claimGeneration),
+                .put("result", command.result ?: JSONObject.NULL).put("claimGeneration", command.claimGeneration)
+                .put("createdAt", command.createdAt).put("expiresAt", command.body.opt("expiresAt")),
         )
     }
 

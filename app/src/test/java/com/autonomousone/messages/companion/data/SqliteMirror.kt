@@ -146,8 +146,16 @@ internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore, Outbox
         }
     }
 
-    override suspend fun messageByClientId(clientMessageId: String) =
-        query(MESSAGE_BY_CLIENT_ID_SQL, "clientMessageId" to clientMessageId) { it.message() }.firstOrNull()
+    override suspend fun sendCandidates(
+        clientMessageId: String,
+        commandId: String?,
+        conversationId: String,
+        body: String,
+        since: Long,
+    ) = query(
+        SEND_CANDIDATES_SQL, "clientMessageId" to clientMessageId, "commandId" to commandId,
+        "conversationId" to conversationId, "body" to body, "since" to since,
+    ) { it.message() }
 
     private fun ResultSet.outbox() = MirrorOutbox(
         getString("clientMessageId"), getString("conversationId"), getString("recipient"), getString("body"),

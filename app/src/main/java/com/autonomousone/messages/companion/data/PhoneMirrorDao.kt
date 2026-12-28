@@ -54,8 +54,10 @@ internal const val KEY_SQL = "SELECT * FROM mirror_keys WHERE kind = :kind AND k
 
 internal const val OUTBOX_SQL = "SELECT * FROM mirror_outbox WHERE clientMessageId = :clientMessageId"
 internal const val ALL_OUTBOX_SQL = "SELECT * FROM mirror_outbox ORDER BY createdAt, clientMessageId"
-internal const val MESSAGE_BY_CLIENT_ID_SQL =
-    "SELECT * FROM mirror_messages WHERE clientMessageId = :clientMessageId AND tombstone = 0 LIMIT 1"
+internal const val SEND_CANDIDATES_SQL =
+    "SELECT * FROM mirror_messages WHERE tombstone = 0 AND (clientMessageId = :clientMessageId " +
+        "OR originCommandId = :commandId OR (conversationId = :conversationId AND direction = 'out' " +
+        "AND clientMessageId IS NULL AND body = :body AND dateMs >= :since))"
 internal const val DELETE_OUTBOX_SQL = "DELETE FROM mirror_outbox WHERE clientMessageId = :clientMessageId"
 
 internal const val DELETE_MESSAGES_SQL = "DELETE FROM mirror_messages"
@@ -216,8 +218,14 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows, MirrorSyncStore, Outb
     @Query("SELECT * FROM mirror_outbox WHERE conversationId = :conversationId ORDER BY createdAt, clientMessageId")
     abstract fun observeOutbox(conversationId: String): Flow<List<MirrorOutbox>>
 
-    @Query(MESSAGE_BY_CLIENT_ID_SQL)
-    abstract override suspend fun messageByClientId(clientMessageId: String): MirrorMessage?
+    @Query(SEND_CANDIDATES_SQL)
+    abstract override suspend fun sendCandidates(
+        clientMessageId: String,
+        commandId: String?,
+        conversationId: String,
+        body: String,
+        since: Long,
+    ): List<MirrorMessage>
 
     @Query(DELETE_OUTBOX_SQL)
     abstract override suspend fun deleteOutbox(clientMessageId: String)

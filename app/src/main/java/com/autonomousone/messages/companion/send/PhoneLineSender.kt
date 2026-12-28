@@ -7,6 +7,7 @@ import com.autonomousone.messages.companion.CompanionUnlinker
 import com.autonomousone.messages.companion.LinkEndedException
 import com.autonomousone.messages.companion.crypto.CommandEncryptionException
 import com.autonomousone.messages.companion.crypto.CommandEncryptor
+import com.autonomousone.messages.companion.data.MirrorMessage
 import com.autonomousone.messages.companion.data.MirrorMeta
 import com.autonomousone.messages.companion.data.MirrorOutbox
 import com.autonomousone.messages.companion.data.OutboxStore
@@ -46,7 +47,8 @@ class SendSession(val deviceId: String, val api: SendApi, val canSend: Boolean, 
  * - The encrypted payload and its idempotency key are saved before the first POST and reused for
  *   every attempt, so the server and the phone see one command. A row is never encrypted again.
  * - A row not accepted within a day of the press is not sent any more.
- * - [retry] makes a new message only when the phone surely did not send the old one.
+ * - [retry] makes a new message when the phone surely did not send the old one, or when the user
+ *   confirms after the phone only reported a failure.
  */
 class PhoneLineSender(
     private val barrier: CompanionBarrier,
@@ -68,7 +70,8 @@ class PhoneLineSender(
 
     private class CommandKey(val deviceId: String, val key: String, val format: String?)
 
-    private class Pass(var posting: Boolean, var key: CommandKey? = null)
+    /** [offline]: a request did not get through, so no further one is made in this pass. */
+    private class Pass(var posting: Boolean, var offline: Boolean = false, var key: CommandKey? = null)
 
     // ── admission ────────────────────────────────────────────────────────
 
@@ -120,11 +123,16 @@ class PhoneLineSender(
     // ── what the user does with a row ────────────────────────────────────
 
     /**
-     * Sends a failed message again under a new id. Refused (false) unless the phone surely did not
-     * send it; a row still waiting is left to [flush].
+     * Sends a failed message again under a new id. Refused (false) unless its [CanRetry] allows it:
+     * [confirmed] is the user's answer for [CanRetry.AFTER_CONFIRMATION].
      */
-    suspend fun retry(clientMessageId: String): Boolean = onRow(clientMessageId) { row ->
-        if (!SendStatus.of(row, store.messageByClientId(clientMessageId)).canRetry) return@onRow false
+    suspend fun retry(clientMessageId: String, confirmed: Boolean = false): Boolean = onRow(clientMessageId) { row ->
+        val allowed = when (SendStatus.of(row, evidence(row, store.allOutbox())).canRetry) {
+            CanRetry.YES -> true
+            CanRetry.AFTER_CONFIRMATION -> confirmed
+            CanRetry.NO -> false
+        }
+        if (!allowed) return@onRow false
         val now = clock()
         store.replaceOutbox(
             clientMessageId,
@@ -189,18 +197,29 @@ class PhoneLineSender(
         return done
     }
 
+    private suspend fun evidence(row: MirrorOutbox, rows: List<MirrorOutbox>): MirrorMessage? {
+        val candidates = store.sendCandidates(
+            row.clientMessageId, row.commandId, row.conversationId, row.body,
+            row.createdAt - SendMatch.CLOCK_SKEW_MS,
+        )
+        return SendMatch.match(rows, candidates)[row.clientMessageId]
+    }
+
     private suspend fun drain(session: SendSession): Boolean {
         val pass = Pass(posting = clock() >= blockedUntil)
-        for (row in store.allOutbox()) {
-            val message = store.messageByClientId(row.clientMessageId)?.takeIf { it.direction == "out" }
+        val rows = store.allOutbox()
+        for (row in rows) {
+            val message = evidence(row, rows)
             when {
-                // The synced message takes the row's place; a failed one keeps it for retry.
-                message != null && message.status != SendStatus.FAILED_STATUS ->
+                // The synced message takes the row's place once it has an outcome.
+                message != null && message.status != SendStatus.PENDING_STATUS &&
+                    message.status != SendStatus.FAILED_STATUS ->
                     barrier.commit(session.deviceId) { store.deleteOutbox(row.clientMessageId) }
-                message != null -> if (row.state != OutboxState.FAILED) {
-                    fail(session, row, "MESSAGE_FAILED")
+                // A failed one keeps the row, for retry.
+                message?.status == SendStatus.FAILED_STATUS -> if (row.state != OutboxState.FAILED) {
+                    fail(session, row, SendStatus.MESSAGE_FAILED)
                 }
-                row.state == OutboxState.ACCEPTED || row.state == OutboxState.SENDING -> poll(session, row)
+                row.state == OutboxState.ACCEPTED || row.state == OutboxState.SENDING -> poll(session, pass, row)
                 row.state == OutboxState.QUEUED || row.state == OutboxState.POSTING -> submit(session, pass, row)
             }
         }
@@ -211,7 +230,7 @@ class PhoneLineSender(
         val expired = clock() - row.createdAt >= TTL_MS
         if (expired && row.state == OutboxState.QUEUED) return fail(session, row, EXPIRED)
         // Later messages never overtake one that has to wait.
-        if (!pass.posting) return
+        if (!pass.posting || pass.offline) return
         val sealed = if (row.payload != null) row else encrypt(session, pass, row) ?: return
         val mayExist = sealed.state == OutboxState.POSTING
         // Null: discarded meanwhile.
@@ -235,7 +254,7 @@ class PhoneLineSender(
                         it.copy(commandId = commandId, state = OutboxState.ACCEPTED, errorCode = null)
                     } ?: return
                     // A replay can find a command that is already further on.
-                    if (result.value.opt("state") != "QUEUED") poll(session, accepted)
+                    if (result.value.opt("state") != "QUEUED") poll(session, pass, accepted)
                 }
             }
             ApiResult.Revoked -> throw Revoked()
@@ -252,7 +271,7 @@ class PhoneLineSender(
                 if (result.status == 429) blockedUntil = clock() + (result.retryAfterMs ?: RATE_WINDOW_MS)
                 pass.posting = false
             }
-            ApiResult.SnapshotRequired, is ApiResult.Network -> pass.posting = false
+            ApiResult.SnapshotRequired, is ApiResult.Network -> pass.offline = true
         }
     }
 
@@ -266,6 +285,10 @@ class PhoneLineSender(
                     fail(session, row, result.code ?: "COMMAND_KEY_UNAVAILABLE")
                     return null
                 }
+                null
+            }
+            is ApiResult.Network -> {
+                pass.offline = true
                 null
             }
             else -> null
@@ -291,49 +314,70 @@ class PhoneLineSender(
         }
     }
 
-    private suspend fun poll(session: SendSession, row: MirrorOutbox) {
+    private suspend fun poll(session: SendSession, pass: Pass, row: MirrorOutbox) {
         val commandId = row.commandId ?: return
+        if (pass.offline) return
         when (val result = session.api.command(commandId)) {
             is ApiResult.Ok -> {
-                val (state, error) = outcome(result.value) ?: return
-                if (state != row.state) update(session, row) { it.copy(state = state, errorCode = error) }
+                val (state, error) = outcome(result.value, overdue(result.value, row)) ?: return
+                if (state != row.state) {
+                    // The row keeps the time it was accepted: [overdue] counts from it.
+                    update(session, row, touch = false) { it.copy(state = state, errorCode = error) }
+                }
             }
             ApiResult.Revoked -> throw Revoked()
             is ApiResult.Http -> if (result.status == 404 && result.code == "command_not_found") {
                 update(session, row) { it.copy(state = OutboxState.UNCONFIRMED, errorCode = result.code) }
             }
-            ApiResult.SnapshotRequired, is ApiResult.Network -> Unit
+            ApiResult.SnapshotRequired, is ApiResult.Network -> pass.offline = true
         }
     }
 
+    /**
+     * Whether the command's life on the server is over. Its length is the server's own two times; it
+     * is counted on this clock from the row's acceptance, which is never before the command was made.
+     */
+    private fun overdue(command: JSONObject, row: MirrorOutbox): Boolean {
+        val expiresAt = (command.opt("expiresAt") as? Number)?.toLong()
+        val createdAt = (command.opt("createdAt") as? Number)?.toLong()
+        val life = if (expiresAt != null && createdAt != null) (expiresAt - createdAt).coerceAtLeast(0) else TTL_MS
+        return clock() - row.updatedAt >= life + EXPIRY_MARGIN_MS
+    }
+
     /** The outbox state and error for a command row; null for a state this build does not know. */
-    private fun outcome(command: JSONObject): Pair<String, String?>? = when (command.opt("state")) {
-        "QUEUED", "DELIVERED_TO_AGENT" -> OutboxState.ACCEPTED to null
-        "ACCEPTED_BY_AGENT", "EXECUTING" -> OutboxState.SENDING to null
-        "COMPLETED" -> OutboxState.SENT to null
-        "FAILED" -> {
-            // Only results the phone gives before or instead of a send. An interrupted one is not.
-            val reason = command.opt("result") as? String
-            val unsent = reason != null &&
-                (reason in UNSENT_RESULTS || UNSENT_PREFIXES.any(reason::startsWith))
-            if (unsent) OutboxState.FAILED to reason!!.substringBefore(':')
-            else OutboxState.UNCONFIRMED to "PHONE_UNCONFIRMED"
-        }
+    private fun outcome(command: JSONObject, overdue: Boolean): Pair<String, String?>? {
         // Never claimed by the phone means never sent.
-        "EXPIRED" -> {
-            val unclaimed = (command.opt("claimGeneration") as? Number)?.toInt() == 0
-            (if (unclaimed) OutboxState.FAILED else OutboxState.UNCONFIRMED) to EXPIRED
+        val unclaimed = (command.opt("claimGeneration") as? Number)?.toInt() == 0
+        val expired = (if (unclaimed) OutboxState.FAILED else OutboxState.UNCONFIRMED) to EXPIRED
+        return when (command.opt("state")) {
+            "QUEUED" -> if (overdue) expired else OutboxState.ACCEPTED to null
+            "DELIVERED_TO_AGENT" ->
+                if (overdue) OutboxState.UNCONFIRMED to EXPIRED else OutboxState.ACCEPTED to null
+            "ACCEPTED_BY_AGENT", "EXECUTING" ->
+                if (overdue) OutboxState.UNCONFIRMED to EXPIRED else OutboxState.SENDING to null
+            "COMPLETED" -> OutboxState.SENT to null
+            "FAILED" -> {
+                // Only results the phone gives before or instead of a send. An interrupted one is not.
+                val reason = command.opt("result") as? String
+                val unsent = reason != null &&
+                    (reason in SendStatus.NEVER_LEFT_RESULTS || UNSENT_PREFIXES.any(reason::startsWith))
+                if (unsent) OutboxState.FAILED to reason!!.substringBefore(':')
+                else OutboxState.UNCONFIRMED to "PHONE_UNCONFIRMED"
+            }
+            "EXPIRED" -> expired
+            else -> null
         }
-        else -> null
     }
 
     private suspend fun update(
         session: SendSession,
         row: MirrorOutbox,
+        touch: Boolean = true,
         change: (MirrorOutbox) -> MirrorOutbox,
     ): MirrorOutbox? = barrier.commit(session.deviceId) {
         store.outbox(row.clientMessageId)?.let { current ->
-            change(current).copy(updatedAt = clock()).also { store.putOutbox(it) }
+            change(current).copy(updatedAt = if (touch) clock() else current.updatedAt)
+                .also { store.putOutbox(it) }
         }
     }
 
@@ -415,11 +459,11 @@ class PhoneLineSender(
     companion object {
         /** The server's and the phone's life of a command; here counted from the press. */
         private const val TTL_MS = 24 * 3_600_000L
+        private const val EXPIRY_MARGIN_MS = 5 * 60_000L
         private const val RATE_WINDOW_MS = 60_000L
         private const val LINES_TIMEOUT_MS = 5_000L
         private const val EXPIRED = "EXPIRED"
         private const val READ_PENDING_PREFIX = "read.pending:"
-        private val UNSENT_RESULTS = setOf("SMS_SEND_FAILED", "SIM_NOT_AVAILABLE", "UNSUPPORTED_COMMAND_TYPE")
         private val UNSENT_PREFIXES = listOf("deferred:", "protocol_error:")
 
         @Volatile private var instance: PhoneLineSender? = null

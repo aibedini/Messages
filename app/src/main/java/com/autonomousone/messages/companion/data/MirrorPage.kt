@@ -63,8 +63,14 @@ interface OutboxStore {
     suspend fun putOutbox(row: MirrorOutbox)
     suspend fun deleteOutbox(clientMessageId: String)
     suspend fun replaceOutbox(oldClientMessageId: String, row: MirrorOutbox)
-    /** The synced message the phone made for this outbox row, if it has arrived. */
-    suspend fun messageByClientId(clientMessageId: String): MirrorMessage?
+    /** Every synced message that could be this row's send; [com.autonomousone.messages.companion.send.SendMatch] picks. */
+    suspend fun sendCandidates(
+        clientMessageId: String,
+        commandId: String?,
+        conversationId: String,
+        body: String,
+        since: Long,
+    ): List<MirrorMessage>
     suspend fun meta(key: String): String?
     suspend fun putMeta(row: MirrorMeta)
     suspend fun deleteMeta(key: String)

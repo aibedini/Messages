@@ -115,7 +115,8 @@ class PhoneLines(
     private val onRevoked: suspend (deviceId: String) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    private class Telemetry(val json: JSONObject?, val at: Long)
+    /** [stale]: the latest request for it failed. */
+    private class Telemetry(val json: JSONObject?, val stale: Boolean = false)
 
     private class Status(val presence: String?, val freshness: String?, val at: Long)
 
@@ -134,13 +135,15 @@ class PhoneLines(
     /** The last answers, aged to now. */
     fun current(): PhoneLinesState {
         val known = known ?: return PhoneLinesState()
+        // What a previous link knew is not this phone.
+        if (runCatching { openSession()?.deviceId }.getOrNull() != known.deviceId) return PhoneLinesState()
         val now = clock()
         val telemetry = known.telemetry?.json
         val status = known.status?.takeIf { now - it.at <= CURRENT_MS }
         val receivedAt = telemetry?.opt("receivedAt").let { (it as? Number)?.toLong() }?.takeIf { it > 0 }
         val age = receivedAt?.let { (now - it).coerceAtLeast(0) }
         val reported = known.status?.freshness?.let { name -> Freshness.entries.firstOrNull { it.name == name } }
-        val freshness = when {
+        val verdict = when {
             // The server's verdict ages from when it was given.
             reported == Freshness.FRESH && status == null -> Freshness.STALE
             reported != null -> reported
@@ -149,6 +152,9 @@ class PhoneLines(
             age <= DAY_MS -> Freshness.STALE
             else -> Freshness.OLD
         }
+        // Lines this tablet could not read again are never current, whatever the status says.
+        val unread = known.telemetry?.stale != false
+        val freshness = if (unread && verdict == Freshness.FRESH) Freshness.STALE else verdict
         val presence = when {
             status?.presence != null -> Presence.entries.firstOrNull { it.name == status.presence } ?: Presence.UNKNOWN
             known.status != null || age == null -> Presence.UNKNOWN
@@ -208,7 +214,7 @@ class PhoneLines(
         } catch (e: Exception) {
             // An unreadable link or a failed wipe: the lines stay as they were and age.
         }
-        return current()
+        return withContext(Dispatchers.IO) { current() }
     }
 
     private fun remember(deviceId: String, telemetry: ApiResult<JSONObject>, status: ApiResult<JSONObject>) {
@@ -216,8 +222,8 @@ class PhoneLines(
         val now = clock()
         known = Known(
             deviceId,
-            if (telemetry is ApiResult.Ok) Telemetry(telemetry.value.optJSONObject("telemetry"), now)
-            else old?.telemetry,
+            if (telemetry is ApiResult.Ok) Telemetry(telemetry.value.optJSONObject("telemetry"))
+            else old?.telemetry?.let { Telemetry(it.json, stale = true) },
             if (status is ApiResult.Ok) {
                 Status(
                     status.value.optJSONObject("phone")?.opt("state") as? String,
