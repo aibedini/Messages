@@ -241,6 +241,7 @@ fun GatewayScreen(
                     lastHeartbeatAt = viewModel.lastHeartbeatAt,
                     registrationSecret = viewModel.registrationSecret,
                     onReconnect = { viewModel.reconnectNow() },
+                    reconnectEnabled = !linkedTablet,
                     onCopyGatewayId = { viewModel.copyToClipboard("Gateway ID", viewModel.gatewayId) },
                     onSaveRegistrationSecret = { viewModel.saveRegistrationSecret(it) }
                 )
@@ -1076,6 +1077,7 @@ private fun CloudConnectionCard(
     lastHeartbeatAt: Long,
     registrationSecret: String,
     onReconnect: () -> Unit,
+    reconnectEnabled: Boolean,
     onCopyGatewayId: () -> Unit,
     onSaveRegistrationSecret: (String) -> Unit
 ) {
@@ -1134,7 +1136,7 @@ private fun CloudConnectionCard(
                     }
                 }
 
-                IconButton(onClick = onReconnect) {
+                IconButton(onClick = onReconnect, enabled = reconnectEnabled) {
                     Icon(
                         imageVector = Icons.Default.Sync,
                         contentDescription = "Sync / Reconnect",

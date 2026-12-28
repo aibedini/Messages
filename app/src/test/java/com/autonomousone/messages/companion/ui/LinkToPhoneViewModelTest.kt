@@ -36,6 +36,7 @@ class LinkToPhoneViewModelTest {
         var gatewayGate: CompletableDeferred<Unit>? = null
         var unlinkCalls = 0
         var resumeCalls = 0
+        val remembered = mutableListOf<String>()
 
         /** One channel per collection of [pair]; [running] counts the ones not yet cancelled. */
         val pairings = mutableListOf<Pair<String, Channel<PairingStage>>>()
@@ -59,6 +60,7 @@ class LinkToPhoneViewModelTest {
         override suspend fun blocker() = blocked
         override suspend fun knownServer() = server
         override fun rememberServer(url: String) {
+            remembered += url
             server = url
         }
         override suspend fun linkInfo() = LinkInfo("https://gmweb.example", 1_000L)
@@ -242,6 +244,26 @@ class LinkToPhoneViewModelTest {
         model.unlink()
         assertEquals(2, actions.unlinkCalls)
         assertEquals(LinkUiState.Setup(), showing(model))
+    }
+
+    @Test
+    fun anUnlinkThatBeginsElsewhereAfterAFailedOneIsStillFinished() {
+        actions.status.value = LinkStatus.LINKED
+        actions.unlinkFailsEarly = true
+        val model = model()
+        model.unlink()
+        actions.status.value = LinkStatus.UNLINKING
+        assertEquals(1, actions.resumeCalls)
+        assertEquals(LinkUiState.Setup(), showing(model))
+    }
+
+    @Test
+    fun anAddressNobodyEditedIsNotSaved() {
+        actions.server = "https://known.example"
+        val model = model()
+        model.start()
+        model.onLeft()
+        assertTrue(actions.remembered.isEmpty())
     }
 
     @Test

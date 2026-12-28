@@ -301,6 +301,20 @@ class TabletPairingTest {
     }
 
     @Test
+    fun aLimitThatFiresAfterTheLinkWasStoredStillReportsLinked() {
+        val slow = TabletPairing(
+            keys, state, { blocker }, { mirrorWipes++ },
+            api = { origin, token -> CompanionApi(origin, token, gmweb.server.client) },
+            pollMs = 1,
+            finishMs = 2_000,
+        )
+        rows.onSave = { Thread.sleep(3_000) }
+        val stages = runBlocking { withTimeout(20_000) { slow.start(gmweb.server.origin).toList() } }
+        assertEquals(PairingStage.Linked, stages.last())
+        assertTrue(state.isLinked)
+    }
+
+    @Test
     fun finishingTheApprovalIsBounded() {
         val slow = TabletPairing(
             keys, state, { blocker }, { mirrorWipes++ },

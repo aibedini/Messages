@@ -71,6 +71,7 @@ class LinkToPhoneViewModel(private val actions: LinkActions) : ViewModel() {
     private var shown = true
     private var unlinkRunning = false
     private var resumed = false
+    private var addressEdited = false
 
     init {
         viewModelScope.launch {
@@ -105,6 +106,7 @@ class LinkToPhoneViewModel(private val actions: LinkActions) : ViewModel() {
 
     fun onAddressChange(value: String) {
         address = value
+        addressEdited = true
     }
 
     /** Also "new code": the old collection is cancelled before another one starts. */
@@ -112,7 +114,7 @@ class LinkToPhoneViewModel(private val actions: LinkActions) : ViewModel() {
         val url = address.trim()
         if (url.isEmpty() || actions.status.value != LinkStatus.NONE) return
         pairing?.cancel()
-        actions.rememberServer(url)
+        rememberTyped()
         mutable.value = LinkUiState.Working(verifying = false)
         pairing = viewModelScope.launch {
             actions.pair(url).collect { stage ->
@@ -140,8 +142,13 @@ class LinkToPhoneViewModel(private val actions: LinkActions) : ViewModel() {
     /** The screen is gone (not merely rotated). */
     fun onLeft() {
         shown = false
-        address.trim().takeIf { it.isNotEmpty() }?.let(actions::rememberServer)
+        rememberTyped()
         cancel()
+    }
+
+    /** An address that was only shown is not written back over the stored one. */
+    private fun rememberTyped() {
+        if (addressEdited) address.trim().takeIf { it.isNotEmpty() }?.let(actions::rememberServer)
     }
 
     /** Gives up on an attempt in progress; does nothing otherwise. */
@@ -197,7 +204,11 @@ class LinkToPhoneViewModel(private val actions: LinkActions) : ViewModel() {
             }
             when (actions.status.value) {
                 LinkStatus.UNLINKING -> mutable.value = LinkUiState.Unlinking(failed = true)
-                LinkStatus.LINKED -> showLinked(unlinkFailed = true)
+                LinkStatus.LINKED -> {
+                    // Still linked: an unlink that begins elsewhere later has to be finished too.
+                    resumed = false
+                    showLinked(unlinkFailed = true)
+                }
                 LinkStatus.NONE -> showIdle()
             }
         }

@@ -866,7 +866,7 @@
     <string name="link_gateway_turn_off">خاموش کردن دروازه و ادامه</string>
     <string name="link_turning_off">در حال خاموش کردن دروازه…</string>
     <string name="link_gateway_off_failed">دروازه هنوز روشن است. آن را از صفحهٔ دروازه خاموش کنید.</string>
-    <string name="link_blocked_primary">این دستگاه به عنوان گوشی اصلی ثبت شده است و نمی‌تواند تبلت پیوندشده شود. برای پیوند دادن، اول در صفحهٔ «Linked devices» پیوند دستگاه اصلی را قطع کنید.</string>
+    <string name="link_blocked_primary">این دستگاه به‌عنوان گوشی اصلی ثبت شده است و نمی‌توان آن را به‌عنوان تبلت پیوند داد. اول در صفحهٔ «Linked devices» پیوند دستگاه اصلی را قطع کنید.</string>
     <string name="link_open_gateway">باز کردن تنظیمات دروازه</string>
     <string name="link_open_devices">باز کردن «Linked devices»</string>
     <string name="link_linked_title">به گوشی پیوند دارد</string>

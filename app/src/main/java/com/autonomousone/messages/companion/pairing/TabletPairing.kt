@@ -135,7 +135,10 @@ class TabletPairing(
         // The phone has approved: giving up now would leave a half made link on the server.
         withContext(NonCancellable) {
             withTimeoutOrNull(finishMs) { finish(anonymous, origin, qr, transcriptHash, sessionId, pollSecret, approval) }
-        } ?: fail(PairingFailure.NETWORK)
+        } ?: run {
+            // The limit can fire just after the link was stored.
+            if (!state.isLinked) fail(PairingFailure.NETWORK)
+        }
     }
 
     /** Checks the approval, completes the session and stores the link. */
