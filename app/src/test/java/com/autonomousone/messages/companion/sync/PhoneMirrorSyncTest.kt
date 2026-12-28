@@ -41,6 +41,7 @@ class PhoneMirrorSyncTest {
 
     /** What the tablet has stored as its access, once a statement changed it. */
     private var granted: Set<String>? = null
+    private var historyFrom: Long? = null
     private var keystoreDown = false
     private var unwraps = 0
     private var finishedUnlinks = 0
@@ -69,6 +70,7 @@ class PhoneMirrorSyncTest {
                 GrantOpener(CryptoFixtures.DEVICE, scalar, CryptoFixtures.point(encryption), pin), scalar,
                 readsContacts = granted?.contains("CONTACTS_READ") ?: true,
                 pinned = pin,
+                historyFrom = historyFrom,
             )
         },
         onRevoked = { revoke(it) },
@@ -993,6 +995,64 @@ class PhoneMirrorSyncTest {
         elapsed += 5 * 60_000
         run()
         assertEquals("never more than a tablet may hold", setOf("READ_MESSAGES", "SEND_MESSAGES"), granted)
+    }
+
+    /** A row sealed with keys this tablet is never given, dated [dateMs]. */
+    private fun sealedAway(other: FakePhone, id: String, dateMs: Long, conversation: String) =
+        other.message(id, dateMs, conversation = conversation).copy(sortKey = dateMs)
+
+    /** Old history in two conversations, one of them with a newer readable message. */
+    private fun rowsAroundTheLink() {
+        val other = FakePhone("earlier")
+        server.row(sealedAway(other, "old-alone", LINKED_AT - HOUR, "alone"))
+        server.row(other.summary(LINKED_AT - HOUR, 0, "alone").copy(sortKey = LINKED_AT - HOUR))
+        server.row(sealedAway(other, "old-beside", LINKED_AT - HOUR, "c1"))
+        server.row(sealedAway(other, "newer-locked", LINKED_AT + HOUR, "late"))
+        server.row(phone.message("readable", LINKED_AT + HOUR).copy(sortKey = LINKED_AT + HOUR))
+    }
+
+    @Test fun aFromNowOnLinkDoesNotKeepWhatItWillNeverOpen() {
+        historyFrom = LINKED_AT
+        rowsAroundTheLink()
+        grantKeys()
+        assertTrue(run().caughtUp)
+        assertNull(message("old-alone"))
+        assertNull(message("old-beside"))
+        assertNull("a conversation with nothing else", conversation("alone"))
+        assertEquals(0, runBlocking { db.lockedMeta("locked:", 100) }.size)
+        assertEquals("its key may be late", true, message("newer-locked")?.locked)
+        assertEquals("body-readable", message("readable")!!.body)
+
+        // What arrives after the snapshot locks as ever, however old.
+        server.events += sealedAway(FakePhone("earlier").also { it.sequence = 100 }, "live", LINKED_AT - HOUR, "live")
+        run()
+        assertEquals(true, message("live")?.locked)
+    }
+
+    @Test fun aFullHistoryLinkKeepsRowsItCannotOpenYet() {
+        rowsAroundTheLink()
+        grantKeys()
+        assertTrue(run().caughtUp)
+        assertEquals(true, message("old-alone")?.locked)
+        assertEquals(true, message("old-beside")?.locked)
+        assertTrue(conversation("alone") != null)
+    }
+
+    @Test fun nothingIsLeftOutWhileTheKeysCannotBeRead() {
+        historyFrom = LINKED_AT
+        rowsAroundTheLink()
+        grantKeys()
+        server.intercept = { if (it == "keyring") ApiResult.Http(503, null, null) else null }
+        assertTrue(run().caughtUp)
+        assertEquals(true, message("old-beside")?.locked)
+    }
+
+    @Test fun onlyAFromNowOnCertificateSetsABoundary() {
+        val signed = JSONObject().put("historyGrant", "FROM_NOW_ON").put("issuedAt", 5_000L)
+        assertEquals(5_000L, SyncSession.historyFrom(signed.toString()))
+        assertNull(SyncSession.historyFrom(signed.put("historyGrant", "FULL_HISTORY").toString()))
+        assertNull(SyncSession.historyFrom("{}"))
+        assertNull(SyncSession.historyFrom(null))
     }
 
     @Test fun arrivalsAreReportedBeforeThePhoneBookIsLoaded() {

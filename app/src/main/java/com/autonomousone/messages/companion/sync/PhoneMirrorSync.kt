@@ -24,6 +24,7 @@ import com.autonomousone.messages.companion.data.SecureStoreKeyWrapper
 import com.autonomousone.messages.companion.net.ApiResult
 import com.autonomousone.messages.companion.net.CompanionApi
 import com.autonomousone.messages.security.MessageCrypto
+import com.autonomousone.messages.security.PairingCapabilityContract
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -36,6 +37,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
@@ -77,11 +79,20 @@ class SyncSession(
     /** Whether the phone granted this tablet its contacts. */
     val readsContacts: Boolean,
     val pinned: PinnedPrimary,
+    /** For a "From now on" link, when the phone signed it: nothing older is granted. Else null. */
+    val historyFrom: Long?,
 ) {
     fun close() = privateKey.fill(0)
 
     companion object {
         const val CONTACTS_READ = "CONTACTS_READ"
+
+        /** From the certificate that was verified at pairing. */
+        internal fun historyFrom(certificate: String?): Long? {
+            val signed = certificate?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+            if (signed.opt("historyGrant") != PairingCapabilityContract.HISTORY_FROM_NOW_ON) return null
+            return (signed.opt("issuedAt") as? Number)?.toLong()
+        }
 
         /** Null unless linked. Blocking: reads the Keystore. */
         fun open(state: CompanionState, keys: CompanionKeys): SyncSession? {
@@ -96,6 +107,7 @@ class SyncSession(
                 pinned.deviceId, CompanionSyncApi(CompanionApi(origin, state::token)), opener, privateKey,
                 readsContacts = CONTACTS_READ in state.capabilities,
                 pinned = pinned,
+                historyFrom = historyFrom(state.certificate),
             )
         }
     }
@@ -289,7 +301,8 @@ class PhoneMirrorSync(
         }
         refreshKeys()
 
-        val snapshot = SnapshotBootstrap(session.api, mirror, keys, refreshKeys, kept) { rows ->
+        val unreadableBefore = { session.historyFrom.takeIf { keyError == null } }
+        val snapshot = SnapshotBootstrap(session.api, mirror, keys, refreshKeys, kept, unreadableBefore) { rows ->
             mutable.update { it.copy(firstSyncRows = rows) }
         }
         var restarts = 0

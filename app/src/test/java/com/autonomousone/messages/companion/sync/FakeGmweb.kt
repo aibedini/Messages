@@ -9,7 +9,8 @@ import org.json.JSONObject
 import java.util.Base64
 
 /** The phone's side: events encrypted with the phone's own primitives. */
-internal class FakePhone {
+/** [keys] names the message keys, so that another one's events stay locked for this tablet. */
+internal class FakePhone(private val keys: String = "1") {
     val tablet = CryptoFixtures.Tablet()
     private val history = MessageCrypto.randomKey()
     private val account = MessageCrypto.randomKey()
@@ -70,7 +71,7 @@ internal class FakePhone {
         val seq = ++sequence
         val id = "e$seq"
         val envelope = MessageCrypto.encryptMessageV3(
-            history, "history-1", account, "key-1", id, type, conversation, payload.toString().toByteArray(),
+            history, "history-$keys", account, "key-$keys", id, type, conversation, payload.toString().toByteArray(),
         )
         return SyncEvent(
             sequence = seq, eventId = id, type = type, aggregateId = conversation, messageId = messageId,

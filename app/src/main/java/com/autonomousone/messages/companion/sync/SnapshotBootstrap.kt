@@ -19,6 +19,11 @@ internal class SnapshotBootstrap(
     private val refreshKeys: suspend () -> Unit,
     /** What of a page is stored, for what this tablet may read. */
     private val kept: (List<MirrorEvent>) -> List<MirrorEvent>,
+    /**
+     * When this is not null, rows from before it that cannot be opened are never going to be, and
+     * are not stored. Null while the keys could not be read, and for a full-history link.
+     */
+    private val unreadableBefore: () -> Long?,
     private val onProgress: (rows: Long) -> Unit,
 ) {
     suspend fun run() {
@@ -52,7 +57,8 @@ internal class SnapshotBootstrap(
 
             val contacts = if (page.has("contactEvents")) SyncWire.events(page, "contactEvents") else emptyList()
             requireValid(contacts.all { it.type == "CONTACTS_SNAPSHOT" || it.type == "CONTACTS_CHANGED" })
-            val events = contacts + rows.map(::event)
+            val history = rows.map(::event)
+            val events = contacts + history
             SyncWire.requireSupported(events)
 
             val meta = mutableMapOf(
@@ -72,7 +78,12 @@ internal class SnapshotBootstrap(
                 refreshKeys()
                 decoded = SyncWire.decrypt(keys, events)
             }
-            val stored = kept(decoded)
+            val since = unreadableBefore()
+            // A conversation with nothing else left is then not stored either: its own row is one of
+            // these, and only a stored message would create it.
+            val stored = kept(decoded).filterNot { (event, payload) ->
+                since != null && payload == null && event in history && (event.sortKey ?: 0) < since
+            }
             mirror.write {
                 if (first) replaceWithSnapshot(stored, meta) else applyPage(stored, meta, null)
             }
