@@ -1548,7 +1548,8 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
                 androidThreadId = threadId,
                 preferredSim = preferredSim
             )
-            val queued = db.gatewayEventOutboxDao().insertOrIgnore(event) != -1L
+            // Sealed like every other conversation event: a plaintext row is dead-lettered on upload.
+            val queued = insertControlEvent(event)
             DiagnosticLog.event(
                 "GM_SIM_PREF",
                 "conversation-event thread=$threadId queued=$queued " +
@@ -1623,11 +1624,10 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
     }
 
     /**
-     * Inserts an already-built conversation control event, bypassing the hidden gate.
-     *
-     * Only used by [setConversationWebVisibility]: the delete that hides a conversation and the
-     * upsert that shows it must be publishable while that same conversation is hidden/being hidden.
-     * These payloads carry no message body and no contact details.
+     * Seals and queues an already-built conversation event. It does not look at the hidden list:
+     * [setConversationWebVisibility] must publish the delete that hides a conversation and the upsert
+     * that shows it while that same conversation is hidden or being hidden, and
+     * [emitConversationUpsertForThread] checks the list itself before calling.
      */
     private suspend fun insertControlEvent(row: GatewayEventOutboxEntity): Boolean {
         val encrypted = com.autonomousone.messages.security.ConversationKeyRepository(db)
