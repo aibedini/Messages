@@ -13,6 +13,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.room.withTransaction
 import com.autonomousone.messages.data.GatewayEventFactory
+import com.autonomousone.messages.data.GatewayEventOutboxEntity
 import com.autonomousone.messages.data.MessagesDatabase
 import com.autonomousone.messages.repository.ContactRepository
 import com.autonomousone.messages.security.ConversationKeyRepository
@@ -48,6 +49,19 @@ class ContactsSyncPublisher(
 
         /** The payload's own fields around the two lists. */
         private const val PAYLOAD_FIELDS_BYTES = 256
+
+        /**
+         * One event's plain outbox row. Contacts, with their photos, go in the background group:
+         * messages and statuses are never kept waiting behind them.
+         */
+        internal fun row(eventId: String, type: String, payload: JSONObject): GatewayEventOutboxEntity =
+            GatewayEventFactory.outboxRow(
+                eventUuid = eventId,
+                eventType = type,
+                conversationId = CONTACTS_AGGREGATE,
+                payloadJson = payload.toString(),
+                source = GatewayEventOutboxEntity.SOURCE_RECONCILIATION,
+            ).copy(priority = GatewayEventOutboxEntity.PRIORITY_RECONCILIATION)
 
         /** At most [MAX_CONTACTS_PER_EVENT] items and, unless one alone is larger, [maxBytes]. */
         internal fun <T> chunks(
@@ -173,14 +187,8 @@ class ContactsSyncPublisher(
         pages.forEachIndexed { index, payload ->
             val eventId = UUID.nameUUIDFromBytes("contacts:$type:$snapshotId:$index".toByteArray()).toString()
             db.withTransaction {
-                val plain = GatewayEventFactory.outboxRow(
-                    eventUuid = eventId,
-                    eventType = type,
-                    conversationId = CONTACTS_AGGREGATE,
-                    payloadJson = payload.toString(),
-                )
                 val encrypted = ConversationKeyRepository(db).encrypt(
-                    plain, CONTACTS_CAPABILITY
+                    row(eventId, type, payload), CONTACTS_CAPABILITY
                 )
                 db.gatewayEventOutboxDao().insertOrIgnore(encrypted)
             }

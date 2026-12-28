@@ -14,6 +14,12 @@ class ContactsSyncPublisherTest {
         assertEquals(listOf(100, 100, 5), chunks.map { it.size })
     }
 
+    @Test fun `contact events wait behind messages`() {
+        val row = ContactsSyncPublisher.row("e1", ContactsSyncPublisher.SNAPSHOT, JSONObject())
+        assertTrue(GatewayEventOutboxEntity.isBackground(row.priority))
+        assertEquals(GatewayEventOutboxEntity.SOURCE_RECONCILIATION, row.source)
+    }
+
     @Test fun `a chunk ends where the next item would pass the byte limit`() {
         val chunks = ContactsSyncPublisher.chunks(listOf(4, 6, 1, 20, 3), maxBytes = 10) { it }
         assertEquals(listOf(listOf(4, 6), listOf(1), listOf(20), listOf(3)), chunks)
