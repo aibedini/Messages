@@ -34,7 +34,9 @@ two are never mixed.
    transaction notifications.
 5. Confirm with the phone's lock or biometrics.
 
-A message whose category you did not allow shows on the tablet as not readable. A
+A message whose category you did not allow is normally not uploaded at all, so the tablet
+does not show it. When the phone uploads it anyway (another linked device may read it, or
+the phone's settings let bank notifications sync), the tablet shows it as not readable. A
 **From now on** link does not list the older history it can never open.
 
 Conversations carry the contact name the phone shows for them, so those names reach the
@@ -75,8 +77,8 @@ server refuses something. It follows only what the phone signed.
 | Contacts added | The phone book is loaded. |
 | Contacts removed | The stored contacts are deleted. Names the phone itself puts on conversations still show. |
 | Sending removed | The composer says that sending is not allowed. |
-| A code or bank category added | The phone uploads the recent history of that category again. |
-| A code or bank category removed | **Nothing is wiped.** Messages the tablet could already read stay readable, and it keeps the keys it was given. New ones show as not readable. To remove what is there, unlink and link again. |
+| A code or bank category added | The phone goes through its history again and uploads what it had held back. |
+| A code or bank category removed | **Nothing is wiped.** Messages the tablet could already read stay readable, and it keeps the keys it was given. New ones are not uploaded, or show as not readable. To remove what is there, unlink and link again. |
 
 The history choice (**Full history** or **From now on**) cannot be changed with Manage.
 
@@ -174,7 +176,8 @@ removed). Run each with both tablets unless it says otherwise.
 ### Permissions and privacy
 
 - [ ] With bank and OTP permissions off, send the phone an OTP and a bank code. The
-      tablet shows them as not readable and the notification shows no code.
+      tablet does not show their text, and no notification shows a code. With no other
+      linked device that may read them, they do not appear at all.
 - [ ] The tablet's own SMS never appear in the Phone tab, and phone messages never
       appear in This tablet, including a contact who writes to both numbers.
 - [ ] With no link, both devices behave as before.
@@ -184,7 +187,7 @@ removed). Run each with both tablets unless it says otherwise.
 - [ ] While linked, use **Manage** on the phone to remove Contacts: the tablet's stored
       contacts go. Add Contacts again: they come back.
 - [ ] Use **Manage** to add the code permissions, then send the phone a code: the tablet
-      can read it. Remove them, send another: it is not readable; the earlier one still is.
+      can read it. Remove them, send another: it does not arrive; the earlier one stays.
 - [ ] Use **Manage** to remove sending: the tablet's composer says so and sends nothing.
 - [ ] Stop the server for a few minutes while the tablet is connected, then start it: the
       tablet catches up by itself.
