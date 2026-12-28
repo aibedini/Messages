@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.autonomousone.messages.R
+import com.autonomousone.messages.companion.ui.rememberPhoneUnread
 import com.autonomousone.messages.data.MessagesDatabase
 import com.autonomousone.messages.evechat.EveChatSession
 import com.autonomousone.messages.navigation.Screen
@@ -76,6 +77,9 @@ fun MessagesBottomNav(
     }
     val smsUnread by smsUnreadFlow.collectAsStateWithLifecycle(initialValue = 0)
 
+    // A linked tablet's Messages destination holds both spaces.
+    val phoneUnread = rememberPhoneUnread()
+
     NavigationBar(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -84,7 +88,7 @@ fun MessagesBottomNav(
         BottomTab.entries.forEach { tab ->
             val selected = currentRoute == tab.route
             val unread = when (tab) {
-                BottomTab.Messages -> smsUnread
+                BottomTab.Messages -> smsUnread + phoneUnread
                 BottomTab.Support -> supportUnread
             }
             val label = stringResource(tab.labelRes)

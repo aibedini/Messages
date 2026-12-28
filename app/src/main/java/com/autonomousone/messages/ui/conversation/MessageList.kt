@@ -150,28 +150,7 @@ fun MessageList(
                     }
                 ) { item ->
                     when (item) {
-                        is ChatListItem.DateSeparator -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 12.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                                    tonalElevation = 1.dp
-                                ) {
-                                    Text(
-                                        text = item.dateText,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
+                        is ChatListItem.DateSeparator -> DateSeparatorChip(item.dateText)
                         is ChatListItem.MessageItem -> {
                             val sms = item.sms
                             MessageEntrance(
@@ -284,6 +263,31 @@ fun MessageList(
                     }
                 }
             }
+        }
+    }
+}
+
+/** The day written between two messages. */
+@Composable
+fun DateSeparatorChip(text: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+            tonalElevation = 1.dp
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
         }
     }
 }

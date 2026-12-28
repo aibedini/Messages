@@ -85,7 +85,9 @@ fun HomeScreen(
     isDefaultSmsApp: Boolean,
     onRequestDefaultApp: () -> Unit,
     onRequestPermissions: () -> Unit,
-    navController: NavController
+    navController: NavController,
+    /** Drawn under the top bar: a linked tablet's two tabs. Null everywhere else. */
+    spaceTabs: (@Composable () -> Unit)? = null
 ) {
     val viewModel: HomeViewModel = viewModel()
     val scope = rememberCoroutineScope()
@@ -292,20 +294,23 @@ fun HomeScreen(
                     onTrash = { viewModel.bulkMoveToTrash() }
                 )
             } else {
-                MainTopBar(
-                    title = stringResource(R.string.app_name),
-                    titleBadge = {
-                        // Real per-SEGMENT today counter (3-part send = 3), fed by
-                        // the send_segments ledger via Room Flow — bumps live on
-                        // each RESULT_OK callback without a Home reload.
-                        SentTodayChip(viewModel.sentSegmentsToday)
-                    },
-                    onProfileClick = {},
-                    onSearchClick = null,
-                    onMarkAllReadClick = { viewModel.markAllAsRead() },
-                    onGatewayClick = { navController.navigate(Screen.Gateway.route) },
-                    onSettingsClick = { navController.navigate(Screen.Settings.route) }
-                )
+                Column {
+                    MainTopBar(
+                        title = stringResource(R.string.app_name),
+                        titleBadge = {
+                            // Real per-SEGMENT today counter (3-part send = 3), fed by
+                            // the send_segments ledger via Room Flow — bumps live on
+                            // each RESULT_OK callback without a Home reload.
+                            SentTodayChip(viewModel.sentSegmentsToday)
+                        },
+                        onProfileClick = {},
+                        onSearchClick = null,
+                        onMarkAllReadClick = { viewModel.markAllAsRead() },
+                        onGatewayClick = { navController.navigate(Screen.Gateway.route) },
+                        onSettingsClick = { navController.navigate(Screen.Settings.route) }
+                    )
+                    spaceTabs?.invoke()
+                }
             }
         },
         bottomBar = {

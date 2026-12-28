@@ -56,7 +56,8 @@ fun AppNavigation(
 
             navController.currentBackStackEntryFlow.first { entry ->
                 val route = entry.destination.route
-                route == Screen.Home.route || route?.startsWith("conversation/") == true
+                route == Screen.Home.route || route?.startsWith("conversation/") == true ||
+                    route == Screen.PhoneThread.route
             }
 
             when (val target = externalComposeResolver.resolve(share.phone, share.text)) {
@@ -117,7 +118,7 @@ fun AppNavigation(
         navController.currentBackStackEntryFlow.first { entry ->
             val route = entry.destination.route
             route == Screen.Home.route || route?.startsWith("conversation/") == true ||
-                route?.startsWith("evechat") == true
+                route?.startsWith("evechat") == true || route == Screen.PhoneThread.route
         }
 
         if (target is AppLaunchTarget.SupportConversation) {
@@ -205,7 +206,21 @@ fun AppNavigation(
             exitTransition = { fadeOut(tween(90)) },
             popEnterTransition = { fadeIn(tween(140)) }
         ) {
-            if (smsCapable) {
+            if (com.autonomousone.messages.companion.ui.rememberIsLinked()) {
+                com.autonomousone.messages.companion.ui.MessagesSpaceHost(
+                    navController = navController,
+                    smsCapable = smsCapable,
+                ) { tabs ->
+                    HomeScreen(
+                        hasPermission = hasPermission,
+                        isDefaultSmsApp = isDefaultSmsApp,
+                        onRequestDefaultApp = onRequestDefaultApp,
+                        onRequestPermissions = onRequestPermissions,
+                        navController = navController,
+                        spaceTabs = tabs
+                    )
+                }
+            } else if (smsCapable) {
                 HomeScreen(
                     hasPermission = hasPermission,
                     isDefaultSmsApp = isDefaultSmsApp,
@@ -217,6 +232,16 @@ fun AppNavigation(
                 // Home reads the SMS provider, which this device may not have.
                 com.autonomousone.messages.ui.screens.NoSmsHomeScreen(navController = navController)
             }
+        }
+
+        composable(
+            route = Screen.PhoneThread.route,
+            arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            com.autonomousone.messages.companion.ui.PhoneThreadScreen(
+                navController = navController,
+                conversationId = Screen.cleanArg(backStackEntry.arguments?.getString("conversationId"))
+            )
         }
 
         composable(

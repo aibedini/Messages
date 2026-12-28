@@ -175,7 +175,12 @@ fun ChatBubble(
      * long-press menu (owned by the conversation screen) or from the starred list,
      * and a second control inside the bubble would race those for the same state.
      */
-    isStarred: Boolean = false
+    isStarred: Boolean = false,
+    /**
+     * False for a message that has no record on this device (the phone space of a linked tablet):
+     * the send detail line and the technical details, which read that record, are left out.
+     */
+    deviceRecord: Boolean = true
 ) {
     val incoming = sms.type == 1
 
@@ -200,7 +205,8 @@ fun ChatBubble(
     }
 
     // Parse image tag if present [IMAGE:uri]
-    val imageUriString = if (sms.message.contains("[IMAGE:")) {
+    // Only this device's own records carry the tag; text that came from elsewhere is never loaded.
+    val imageUriString = if (deviceRecord && sms.message.contains("[IMAGE:")) {
         sms.message.substringAfter("[IMAGE:").substringBefore("]")
     } else null
 
@@ -274,7 +280,7 @@ fun ChatBubble(
                             onClick = {
                                 when {
                                     selectionActive && onToggleSelection != null -> onToggleSelection()
-                                    !incoming -> showDetails = !showDetails
+                                    !incoming && deviceRecord -> showDetails = !showDetails
                                 }
                             },
                             onLongClick = {
@@ -511,7 +517,7 @@ fun ChatBubble(
                                 }
                             )
                         }
-                        if (!incoming) {
+                        if (!incoming && deviceRecord) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.conv_copy_technical_details)) },
                                 onClick = {

@@ -39,6 +39,8 @@ data class PhoneLinesState(
     val discovery: SimDiscovery = SimDiscovery.NOT_REPORTED,
     val freshness: Freshness = Freshness.NEVER_REPORTED,
     val presence: Presence = Presence.UNKNOWN,
+    /** When the server last had telemetry from the phone. */
+    val lastSeenAt: Long? = null,
 ) {
     val defaultLine: PhoneLine? get() = lines.firstOrNull { it.isDefaultSms }
 }
@@ -181,7 +183,7 @@ class PhoneLines(
             lines.isEmpty() -> SimDiscovery.NO_ACTIVE_SIM
             else -> SimDiscovery.OK
         }
-        return PhoneLinesState(lines, discovery, freshness, presence)
+        return PhoneLinesState(lines, discovery, freshness, presence, receivedAt)
     }
 
     /** Asks the server; what it does not answer keeps its last value. */

@@ -117,6 +117,16 @@ class MirrorSqlTest {
         assertTrue(plan.toString(), searches.all { "conversationId=? AND tombstone=? AND direction=?" in it })
     }
 
+    @Test fun aRowKnowsWhenSomethingNewerThanItShowsIsLocked() {
+        apply(summary(10, 300, 0), created("m1", 11, 300))
+        assertEquals(emptyList<String>(), db.lockedHeads(10))
+        apply(event("MESSAGE_CREATED", order = 12, messageId = "l1", createdAt = 400) to null)
+        assertEquals(listOf("c1"), db.lockedHeads(10))
+        assertEquals(emptyList<String>(), db.lockedHeads(0))
+        val plan = db.ids("EXPLAIN QUERY PLAN $LOCKED_HEADS_SQL", "detail", "limit" to 10)
+        assertTrue(plan.toString(), plan.any { "conversationId=? AND tombstone=? AND direction=?" in it })
+    }
+
     @Test fun lockedEventsArePagedPastTheOnesThatStayLocked() {
         val locked = (1L..5L).map { event("MESSAGE_CREATED", order = it, messageId = "l$it") to null }
         val reads = (6L..8L).map { event("THREAD_READ", order = it) to null }

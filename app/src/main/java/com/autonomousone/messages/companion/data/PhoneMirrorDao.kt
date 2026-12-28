@@ -25,6 +25,19 @@ internal const val SEARCH_SQL =
         "SELECT 1 FROM mirror_messages m WHERE m.conversationId = c.conversationId AND m.tombstone = 0 " +
         "AND m.body LIKE :pattern ESCAPE '\\')) ORDER BY c.lastAt DESC, c.conversationId LIMIT :limit"
 
+/** Whether something newer than what the row shows is still unreadable. One index seek per row. */
+private const val LOCKED_HEAD =
+    "EXISTS (SELECT 1 FROM mirror_messages m WHERE m.conversationId = c.conversationId AND m.tombstone = 0 " +
+        "AND m.direction = '' AND m.dateMs >= c.lastAt)"
+
+/** Of the first [limit] rows of the list. */
+internal const val LOCKED_HEADS_SQL =
+    "SELECT c.conversationId FROM (SELECT conversationId, lastAt FROM mirror_conversations " +
+        "WHERE tombstone = 0 AND lastAt > 0 ORDER BY lastAt DESC, conversationId LIMIT :limit) c WHERE " + LOCKED_HEAD
+
+internal const val LOCKED_AMONG_SQL =
+    "SELECT c.conversationId FROM mirror_conversations c WHERE c.conversationId IN (:ids) AND " + LOCKED_HEAD
+
 internal const val UNREAD_TOTAL_SQL =
     "SELECT COALESCE(SUM(unreadCount), 0) FROM mirror_conversations WHERE tombstone = 0"
 internal const val MESSAGE_SQL = "SELECT * FROM mirror_messages WHERE messageId = :messageId"
@@ -76,6 +89,13 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows, MirrorSyncStore, Outb
 
     @Query(OBSERVE_CONVERSATIONS_SQL)
     abstract fun observeConversations(limit: Int): Flow<List<MirrorConversation>>
+
+    @Query(LOCKED_HEADS_SQL)
+    abstract fun observeLockedHeads(limit: Int): Flow<List<String>>
+
+    /** For search results. */
+    @Query(LOCKED_AMONG_SQL)
+    abstract suspend fun lockedAmong(ids: List<String>): List<String>
 
     @Query(OBSERVE_MESSAGES_SQL)
     abstract fun observeMessages(conversationId: String, limit: Int): Flow<List<MirrorMessage>>

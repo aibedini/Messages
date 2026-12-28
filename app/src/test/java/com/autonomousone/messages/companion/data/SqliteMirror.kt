@@ -114,6 +114,9 @@ internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore, Outbox
 
     fun ids(sql: String, column: Int): List<String> = query(sql) { it.getString(column) }
 
+    /** The conversations whose newest thing cannot be read, as the list asks. */
+    fun lockedHeads(limit: Int): List<String> = ids(LOCKED_HEADS_SQL, "conversationId", "limit" to limit)
+
     fun dump(): List<String> = listOf("mirror_conversations", "mirror_messages", "mirror_contacts", "mirror_meta")
         .flatMap { table ->
             query("SELECT * FROM $table ORDER BY 1") { row ->
