@@ -275,9 +275,11 @@ class PhoneSpaceLogicTest {
 
     @Test
     fun aTabletTargetSelectsTheTabletTab() {
-        assertEquals(Space.TABLET, spaceFor(AppLaunchTarget.Conversation(1, "0912", "a")))
-        assertEquals(Space.PHONE, spaceFor(AppLaunchTarget.PhoneConversation("c")))
-        assertNull(spaceFor(AppLaunchTarget.PhoneLinkScreen))
+        assertEquals(Space.TABLET, spaceFor(AppLaunchTarget.Conversation(1, "0912", "a"), linked = true))
+        assertEquals(Space.PHONE, spaceFor(AppLaunchTarget.PhoneConversation("c"), linked = true))
+        assertNull(spaceFor(AppLaunchTarget.PhoneLinkScreen, linked = true))
+        // Nothing is remembered before a link, so that a new one opens on the phone tab.
+        assertNull(spaceFor(AppLaunchTarget.Conversation(1, "0912", "a"), linked = false))
     }
 
     @Test

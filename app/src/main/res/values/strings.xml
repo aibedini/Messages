@@ -973,4 +973,5 @@
     <string name="date_comma">,</string>
     <string name="link_battery_late">Messages may arrive late while the system restricts this app\'s battery use.</string>
     <string name="link_battery_allow">Allow background use</string>
+    <string name="phone_retry_sim_gone">That SIM is no longer in your phone. Choose another line.</string>
 </resources>

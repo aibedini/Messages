@@ -434,9 +434,9 @@ private fun ReplyArea(state: PhoneThreadState, draft: String, actions: PhoneThre
     }
     val reason = state.rejection ?: state.block
     Column(Modifier.fillMaxWidth()) {
-        if (state.failed) {
+        if (state.failed || state.simGone) {
             Text(
-                stringResource(R.string.phone_action_failed),
+                stringResource(if (state.simGone) R.string.phone_retry_sim_gone else R.string.phone_action_failed),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),

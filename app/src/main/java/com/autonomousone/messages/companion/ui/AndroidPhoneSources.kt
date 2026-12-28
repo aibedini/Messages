@@ -63,9 +63,7 @@ class AndroidPhoneThreadSource(context: Context, private val conversationId: Str
     override val lines = phoneLines(app)
     override val sync = PhoneMirrorSync.get(app).state
 
-    override var draft: String
-        get() = PhoneDrafts.get(conversationId)
-        set(value) = PhoneDrafts.set(conversationId, value)
+    override val compose = PhoneDrafts.of(conversationId)
 
     override val durable: CoroutineScope get() = scope
 
@@ -92,6 +90,9 @@ class AndroidPhoneThreadSource(context: Context, private val conversationId: Str
         PhoneLineSender.get(app).retry(clientMessageId, confirmed)
 
     override suspend fun discard(clientMessageId: String) = PhoneLineSender.get(app).discard(clientMessageId)
+
+    override suspend fun bodyOfGoneSim(clientMessageId: String) =
+        PhoneLineSender.get(app).bodyOfGoneSim(clientMessageId)
 
     override suspend fun markRead() = PhoneLineSender.get(app).markRead(conversationId)
 

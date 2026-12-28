@@ -44,6 +44,8 @@ data class PhoneListState(
     val loaded: Boolean = false,
     val rows: List<PhoneRowUi> = emptyList(),
     val searching: Boolean = false,
+    /** The query [rows] answer while searching; a new one starts at the top. */
+    val resultsFor: String? = null,
     val banner: PhoneBanner? = null,
     val firstSync: Boolean = false,
     val firstSyncRows: Long = 0,
@@ -70,7 +72,7 @@ class PhoneConversationListViewModel(private val source: PhoneListSource) : View
     }
 
     /** Null while there is no search. One-shot: it reads message bodies. */
-    private val results: Flow<List<PhoneRowUi>?> = typed.map { it.trim() }.distinctUntilChanged()
+    private val results: Flow<Pair<String, List<PhoneRowUi>>?> = typed.map { it.trim() }.distinctUntilChanged()
         .transformLatest { text ->
             if (text.isEmpty()) {
                 emit(null)
@@ -78,7 +80,7 @@ class PhoneConversationListViewModel(private val source: PhoneListSource) : View
                 delay(SEARCH_DEBOUNCE_MS)
                 val found = source.search(text)
                 val locked = source.lockedAmong(found.map { it.conversationId })
-                emit(phoneRows(found, locked.toSet()))
+                emit(text to phoneRows(found, locked.toSet()))
             }
         }
 
@@ -91,8 +93,9 @@ class PhoneConversationListViewModel(private val source: PhoneListSource) : View
         loadedCount = rows.size
         PhoneListState(
             loaded = true,
-            rows = found ?: rows,
+            rows = found?.second ?: rows,
             searching = found != null,
+            resultsFor = found?.first,
             banner = bannerOf(sync, lines),
             firstSync = sync.firstSync || never,
             firstSyncRows = sync.firstSyncRows,

@@ -956,9 +956,9 @@
     <string name="phone_locked_short">هنوز خواندنی نیست</string>
     <string name="phone_line_sim_unknown">گوشی · سیم‌کارت هنوز معلوم نیست</string>
     <string name="phone_first_sync_paused">متوقف شده است. با برقراری دوبارهٔ ارتباط ادامه پیدا می‌کند.</string>
-    <string name="phone_thread_missing">این گفتگو الان در این تبلت نیست. ممکن است با دریافت دوبارهٔ پیام‌ها برگردد.</string>
-    <string name="phone_thread_empty">هنوز پیامی در این گفتگو نیست.</string>
-    <string name="phone_thread_deleted">این گفتگو در گوشی حذف شده است.</string>
+    <string name="phone_thread_missing">این گفت‌وگو الان در این تبلت نیست. ممکن است با دریافت دوبارهٔ پیام‌ها برگردد.</string>
+    <string name="phone_thread_empty">هنوز پیامی در این گفت‌وگو نیست.</string>
+    <string name="phone_thread_deleted">این گفت‌وگو در گوشی حذف شده است.</string>
     <string name="phone_action_failed">انجام نشد. دوباره امتحان کنید.</string>
     <string name="phone_keys_degraded">شاید بعضی پیام‌ها فعلاً قفل بمانند. دوباره تلاش می‌شود.</string>
     <string name="date_today">امروز</string>
@@ -966,4 +966,5 @@
     <string name="date_comma">،</string>
     <string name="link_battery_late">تا وقتی سیستم مصرف باتری این برنامه را محدود کند، شاید پیام‌ها دیر برسند.</string>
     <string name="link_battery_allow">اجازهٔ کار در پس‌زمینه</string>
+    <string name="phone_retry_sim_gone">آن سیم‌کارت دیگر در گوشی نیست. خط دیگری انتخاب کنید.</string>
 </resources>

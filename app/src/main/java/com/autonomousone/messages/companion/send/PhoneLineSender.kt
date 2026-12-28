@@ -144,6 +144,13 @@ class PhoneLineSender(
         true
     }.also { if (it) onQueued() }
 
+    /** The row's text, when fresh news from the phone no longer lists the SIM it names. */
+    suspend fun bodyOfGoneSim(clientMessageId: String): String? = withContext(Dispatchers.IO) {
+        val row = store.outbox(clientMessageId) ?: return@withContext null
+        val simRef = row.simRef ?: return@withContext null
+        row.body.takeIf { LineRouting.knownInactive(lines(true), simRef) }
+    }
+
     /** Removes a row, unless it could still be sent after being removed (false then). */
     suspend fun discard(clientMessageId: String): Boolean = onRow(clientMessageId) { row ->
         if (row.state in OutboxState.PENDING && row.state != OutboxState.QUEUED) return@onRow false

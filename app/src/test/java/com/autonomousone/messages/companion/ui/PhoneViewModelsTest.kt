@@ -83,7 +83,13 @@ private class FakeThread : PhoneThreadSource {
     override fun outbox() = MutableStateFlow(emptyList<MirrorOutbox>())
     override val lines = MutableStateFlow(ONLINE)
     override val sync = MutableStateFlow(SyncUiState())
-    override var draft = ""
+    override val compose = PhoneCompose()
+    val draft get() = compose.state.value.draft
+    var handOffAnswer = CompletableDeferred(Unit)
+    var goneSim: String? = null
+    var gate = CompletableDeferred(Unit)
+    val discarded = mutableListOf<String>()
+    override suspend fun bodyOfGoneSim(clientMessageId: String) = goneSim
     override suspend fun canSend() = granted
     override suspend fun tabletSms() = tablet
     override suspend fun send(body: String, line: LineChoice): SendAdmission {
@@ -91,14 +97,23 @@ private class FakeThread : PhoneThreadSource {
         return answer.await().also { if (it is SendAdmission.Queued) queued += body }
     }
     override suspend fun retry(clientMessageId: String, confirmed: Boolean) =
-        accepts.also { retried += clientMessageId to confirmed }
-    override suspend fun discard(clientMessageId: String) = accepts
+        accepts.also {
+            retried += clientMessageId to confirmed
+            gate.await()
+        }
+    override suspend fun discard(clientMessageId: String) = accepts.also {
+        discarded += clientMessageId
+        gate.await()
+    }
     override suspend fun markRead() {
         reads++
     }
     override suspend fun refresh() = Unit
     override suspend fun handOff(address: String, text: String) =
-        "conversation/0".also { handed += listOf(address, text) }
+        "conversation/0".also {
+            handed += listOf(address, text)
+            handOffAnswer.await()
+        }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -199,6 +214,115 @@ class PhoneViewModelsTest {
         assertEquals(listOf("hi"), source.queued)
         assertEquals("", source.draft)
         assertEquals(1, source.reads)
+    }
+
+    @Test
+    fun aReopenedThreadShowsThePendingSendAndCannotSendItAgain() = runTest(dispatcher) {
+        val source = FakeThread().apply { answer = CompletableDeferred() }
+        val first = thread(source)
+        first.onDraftChange("hi")
+        first.send()
+        runCurrent()
+        first.viewModelScope.cancel()
+        val second = thread(source)
+        assertEquals("", second.draft)
+        assertTrue(second.state.value.sending)
+        second.send()
+        runCurrent()
+        source.answer.complete(SendAdmission.Queued("1"))
+        runCurrent()
+        assertEquals(listOf("hi"), source.queued)
+        assertEquals(1, source.sent.size)
+        assertEquals("", second.draft)
+        assertFalse(second.state.value.sending)
+    }
+
+    @Test
+    fun aRejectionReachesTheReopenedThreadWithItsText() = runTest(dispatcher) {
+        val source = FakeThread().apply { answer = CompletableDeferred() }
+        val first = thread(source)
+        first.onDraftChange("hi")
+        first.send()
+        runCurrent()
+        first.viewModelScope.cancel()
+        val second = thread(source)
+        second.onDraftChange("more")
+        source.answer.complete(SendAdmission.Rejected(SendRejection.STORAGE))
+        runCurrent()
+        assertEquals("hi\nmore", second.draft)
+        assertEquals(SendRejection.STORAGE, second.state.value.rejection)
+    }
+
+    @Test
+    fun aPendingHandOffIsNotRepeatedByAReopenedThread() = runTest(dispatcher) {
+        val source = FakeThread().apply { handOffAnswer = CompletableDeferred() }
+        val first = thread(source)
+        first.onDraftChange("on my way")
+        first.pick(LineTarget.Tablet)
+        runCurrent()
+        first.confirmHandOff()
+        runCurrent()
+        first.viewModelScope.cancel()
+        val second = thread(source)
+        assertEquals("", second.draft)
+        assertTrue(second.state.value.sending)
+        second.pick(LineTarget.Tablet)
+        runCurrent()
+        second.confirmHandOff()
+        second.onDraftChange("x")
+        second.send()
+        runCurrent()
+        assertEquals(1, source.handed.size)
+        assertTrue(source.sent.isEmpty())
+        source.handOffAnswer.complete(Unit)
+        runCurrent()
+        assertEquals("the open screen is taken there", "conversation/0", second.openRoute)
+        assertEquals("x", second.draft)
+        assertFalse(second.state.value.sending)
+    }
+
+    @Test
+    fun aRetryOnASimThatIsGonePutsTheTextBackInsteadOfRepeating() = runTest(dispatcher) {
+        val source = FakeThread().apply { goneSim = "hello" }
+        val model = thread(source)
+        model.retry("1", needsConfirmation = false)
+        runCurrent()
+        assertTrue(source.retried.isEmpty())
+        assertEquals(listOf("1"), source.discarded)
+        assertEquals("hello", model.draft)
+        assertTrue(model.state.value.simGone)
+        model.retry("2", needsConfirmation = false)
+        runCurrent()
+        assertEquals("with text typed the row stays", listOf("1"), source.discarded)
+        assertEquals("hello", model.draft)
+        assertTrue(model.state.value.simGone)
+        assertFalse(model.state.value.failed)
+    }
+
+    @Test
+    fun aSecondTapWhileRetryOrDeleteRunsIsIgnored() = runTest(dispatcher) {
+        val source = FakeThread().apply { gate = CompletableDeferred() }
+        val model = thread(source)
+        model.retry("1", needsConfirmation = false)
+        runCurrent()
+        source.accepts = false
+        model.retry("1", needsConfirmation = false)
+        model.delete("1")
+        runCurrent()
+        source.gate.complete(Unit)
+        runCurrent()
+        assertEquals(1, source.retried.size)
+        assertTrue(source.discarded.isEmpty())
+        assertFalse(model.state.value.failed)
+    }
+
+    @Test
+    fun searchResultsSayWhichQueryTheyAnswer() = runTest(dispatcher) {
+        val model = list(FakeList())
+        assertNull(model.state.value.resultsFor)
+        model.onQueryChange("he")
+        advanceTimeBy(401)
+        assertEquals("he", model.state.value.resultsFor)
     }
 
     @Test

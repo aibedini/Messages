@@ -183,6 +183,18 @@ class PhoneLineSenderTest {
         assertEquals("not listed in old news: the phone decides", SIM_B, row(queue())!!.simRef)
     }
 
+    @Test fun aSimThatLeftThePhoneIsKnownBeforeARetry() {
+        val named = queue(line = LineChoice.Sim(SIM_A))
+        val default = queue("plain")
+        fun gone(id: String) = runBlocking { sender.bodyOfGoneSim(id) }
+        assertEquals(null, gone(named))
+        lines = linesState(Freshness.STALE).copy(lines = emptyList())
+        assertEquals("old news proves nothing", null, gone(named))
+        lines = linesState().copy(lines = listOf(PhoneLine(SIM_B, 1, "two", "B", true)))
+        assertEquals("hello", gone(named))
+        assertEquals(null, gone(default))
+    }
+
     @Test fun recipientsThatCannotBeRepliedToAreRejected() {
         conversation(address = "PARSIANBANK")
         assertEquals(SendRejection.NOT_REPLYABLE, rejection())

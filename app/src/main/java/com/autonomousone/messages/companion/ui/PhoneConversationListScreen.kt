@@ -38,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,7 +135,7 @@ fun PhoneListContent(
     onRetry: () -> Unit = onRefresh,
 ) {
     // Search results scroll on their own, so that the list is where it was left afterwards.
-    val resultsState = rememberLazyListState()
+    val resultsState = rememberSaveable(state.resultsFor, saver = LazyListState.Saver) { LazyListState() }
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = PHONE_CONTENT_MAX_WIDTH).fillMaxSize()) {
             state.banner?.let { PhoneBannerCard(it, onLinkAgain, onRetry) }

@@ -69,7 +69,7 @@ fun AppNavigation(
                     route == Screen.PhoneThread.route
             }
 
-            PhoneSpaceStore.get(context).select(Space.TABLET)
+            if (isLinked(context)) PhoneSpaceStore.get(context).select(Space.TABLET)
             when (val target = externalComposeResolver.resolve(share.phone, share.text)) {
                 is ExternalComposeTarget.ExistingConversation -> {
                     // popUpTo(Home) replaces any currently open chat instead
@@ -136,7 +136,7 @@ fun AppNavigation(
 
         // Back from the thread lands on the tab it belongs to.
         if (target !is AppLaunchTarget.PhoneConversation) {
-            spaceFor(target)?.let { PhoneSpaceStore.get(context).select(it) }
+            spaceFor(target, isLinked(context))?.let { PhoneSpaceStore.get(context).select(it) }
         }
 
         if (target is AppLaunchTarget.PhoneConversation && isMirrored(context, target.conversationId)) {
@@ -695,6 +695,10 @@ private fun MessageDetailsRoute(
         }
     )
 }
+
+/** Without a link nothing is remembered about tabs, so that a new link opens on the phone's. */
+private suspend fun isLinked(context: Context): Boolean =
+    withContext(Dispatchers.IO) { CompanionState.get(context).isLinked }
 
 /** The activity is exported, so a conversation is opened only if this tablet's mirror has it. */
 private suspend fun isMirrored(context: Context, conversationId: String): Boolean = withContext(Dispatchers.IO) {

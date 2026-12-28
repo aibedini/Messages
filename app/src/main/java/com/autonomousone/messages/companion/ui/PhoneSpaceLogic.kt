@@ -320,9 +320,10 @@ fun isolateNumber(text: String): String =
     if (text.any { it.isDigit() } && text.all { it.isDigit() || it in " +-()*#" }) "\u2066$text\u2069" else text
 
 /** The space a tapped notification or another app's request belongs to, when it names one. */
-fun spaceFor(target: AppLaunchTarget): Space? = when (target) {
-    is AppLaunchTarget.Conversation -> Space.TABLET
-    is AppLaunchTarget.PhoneConversation -> Space.PHONE
+fun spaceFor(target: AppLaunchTarget, linked: Boolean): Space? = when {
+    !linked -> null
+    target is AppLaunchTarget.Conversation -> Space.TABLET
+    target is AppLaunchTarget.PhoneConversation -> Space.PHONE
     else -> null
 }
 
