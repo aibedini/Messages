@@ -248,7 +248,7 @@ class PhoneMirrorSync(
                 }
                 // New messages first, and again between the pieces of a long walk.
                 do {
-                    delta(session, mirror, keySync)
+                    delta(session, mirror, keySync, refreshKeys)
                 } while (!walkLocked(mirror))
                 break
             } catch (e: SnapshotNeeded) {
@@ -270,7 +270,12 @@ class PhoneMirrorSync(
     }
 
     /** Port of `replica-sync.ts`: rows and cursor commit together, then the server is told. */
-    private suspend fun delta(session: SyncSession, mirror: Mirror, keySync: KeySync) {
+    private suspend fun delta(
+        session: SyncSession,
+        mirror: Mirror,
+        keySync: KeySync,
+        refreshKeys: suspend () -> Unit,
+    ) {
         val api = session.api
         while (true) {
             coroutineContext.ensureActive()
@@ -286,7 +291,7 @@ class PhoneMirrorSync(
             val relevant = SyncWire.forDevice(events, session.deviceId)
             SyncWire.requireSupported(relevant)
             if (events.isEmpty()) {
-                ack(api, cursor, generation, version)
+                ack(api, cursor, generation, version, keySync, refreshKeys)
                 return
             }
             val next = SyncWire.integer(page, "nextCursor")
@@ -295,7 +300,7 @@ class PhoneMirrorSync(
             val decoded = SyncWire.decrypt(keys, relevant)
             val baseline = baseline()
             mirror.write { applyPage(decoded, mapOf(SnapshotBootstrap.DELTA_CURSOR to next.toString()), baseline) }
-            ack(api, next, generation, version)
+            ack(api, next, generation, version, keySync, refreshKeys)
             if (page.opt("hasMore") != true) return
         }
     }
@@ -304,13 +309,23 @@ class PhoneMirrorSync(
 
     /**
      * The acknowledgement only lets the server compact, so a failed one is left for the next page,
-     * unless it says this replica is not the server's: a cursor it never gave means it was restored.
+     * unless it says this replica is not the server's: a cursor it never gave means it was restored,
+     * so its keys are read again from the start too.
      */
-    private suspend fun ack(api: SyncApi, cursor: Long, generation: String, version: Long) {
+    private suspend fun ack(
+        api: SyncApi,
+        cursor: Long,
+        generation: String,
+        version: Long,
+        keySync: KeySync,
+        refreshKeys: suspend () -> Unit,
+    ) {
         if (generation.isEmpty()) return
         val result = api.ack(cursor, generation, version)
         if (result == ApiResult.Revoked || result == ApiResult.SnapshotRequired) result.value()
         if (result is ApiResult.Http && result.status == 400 && result.code == "invalid_cursor") {
+            keySync.reset()
+            refreshKeys()
             throw SnapshotNeeded()
         }
     }

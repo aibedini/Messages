@@ -6,6 +6,7 @@ import com.autonomousone.messages.companion.LinkRecord
 import com.autonomousone.messages.companion.MemoryRows
 import com.autonomousone.messages.companion.crypto.CryptoFixtures
 import com.autonomousone.messages.companion.crypto.GrantOpener
+import com.autonomousone.messages.companion.data.MirrorMeta
 import com.autonomousone.messages.companion.data.KeyWrapper
 import com.autonomousone.messages.companion.data.MirrorContact
 import com.autonomousone.messages.companion.data.MirrorKeyStore
@@ -528,6 +529,22 @@ class PhoneMirrorSyncTest {
         server.intercept = { if (it.startsWith("ack")) ApiResult.Http(500, "sync_ack_failed", null) else null }
         assertTrue(run().caughtUp)
         assertEquals(2, server.starts)
+    }
+
+    @Test fun aRestoredServerHasItsKeysReadFromTheStartAgain() {
+        bootstrapped()
+        runBlocking { db.putMeta(MirrorMeta("keys.grantCursor", "5000")) }
+        server.calls.clear()
+        run()
+        assertTrue("grants 5000" in server.calls)
+        // A restored server can number its grants and keyring from below where this tablet stopped.
+        var once = true
+        server.intercept = {
+            if (it.startsWith("ack") && once) ApiResult.Http(400, "invalid_cursor", null).also { once = false } else null
+        }
+        server.calls.clear()
+        assertTrue(run().caughtUp)
+        assertTrue("grants 0" in server.calls)
     }
 
     @Test fun aSnapshotThatKeepsExpiringStopsAfterTheRestarts(): Unit = bounded {

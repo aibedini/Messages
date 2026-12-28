@@ -38,6 +38,12 @@ internal class KeySync(
         grants()
     }
 
+    /** For a server that was restored: its sequences can be lower than the stored cursors. */
+    suspend fun reset() = mirror.write {
+        deleteMeta(KEYRING_CURSOR)
+        deleteMeta(GRANT_CURSOR)
+    }
+
     private suspend fun request(call: suspend () -> ApiResult<JSONObject>): JSONObject {
         if (!bounded) return call().value()
         return (withTimeoutOrNull(timeoutMs) { call() } ?: throw SyncFailure(SyncError.NETWORK)).value()
