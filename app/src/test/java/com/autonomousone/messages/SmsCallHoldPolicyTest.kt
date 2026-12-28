@@ -99,6 +99,38 @@ class SmsCallHoldPolicyTest {
     }
 
     @Test
+    fun `a long message waits for its other parts before it is called failed`() {
+        fun more(parts: List<Part>, count: Int, callContext: Boolean = false, retries: Int = 0, last: Long = 0L) =
+            SmsCallHoldPolicy.mayRetryAfterMoreParts(parts, count, callContext, retries, last)
+        val waiting = Part(PENDING, null, null)
+
+        assertTrue(more(listOf(failed(blocked), waiting), 2))
+        assertTrue("the second row is not written yet", more(listOf(failed(blocked)), 2))
+        assertTrue(more(listOf(failed(noService), waiting), 2, callContext = true))
+        assertTrue("a part left from the last attempt is not an answer",
+            more(listOf(failed(blocked, at = 200L), failed(blocked, at = 50L)), 2, last = 100L))
+
+        assertFalse("nothing says a call did it", more(listOf(failed(noService), waiting), 2))
+        assertFalse(more(listOf(Part(CONFIRMED, null, 100L), waiting), 2))
+        assertFalse(more(listOf(failed(blocked), waiting), 2, retries = SmsCallHoldPolicy.MAX_RETRIES))
+        assertFalse("all answered: the verdict is shouldRetryAfterCall's", more(listOf(failed(blocked)), 1))
+        assertFalse(more(listOf(waiting, waiting), 2))
+    }
+
+    /** The receiver needs a Context, so the order of its writes is checked in the source. */
+    @Test
+    fun `the retry is decided before anything says failed`() {
+        val source = java.io.File("src/main/java/com/autonomousone/messages/sms/SmsStatusReceiver.kt").readText()
+        val body = source.substringAfter("private suspend fun processStatusIntent(")
+            .substringBefore("private fun reportSentToWebhook(")
+        val decided = body.indexOf("SmsCallRetry.onSentCallback(")
+        for (write in listOf("updateProvider(context, rowId", "recordTransportState(", "MessageMutation.RefreshStatus(")) {
+            assertTrue(write, decided in 0 until body.indexOf(write))
+            assertTrue(write, "resendPending" in body.substring(decided, body.indexOf(write)))
+        }
+    }
+
+    @Test
     fun `held send round trips and rejects garbage`() {
         val send = HeldSend(7L, HeldSend.Kind.HOLD, "+98912", 2, null, 11L, "sim:1", true, 1_000L, null)
         assertEquals(send, HeldSend.fromJson(send.toJson()))

@@ -611,8 +611,11 @@ class SmsSender(
         assertedSimRef: String?,
         oneShotOverride: Boolean
     ): SimChoice {
-        if (threadId <= 0L) return SimChoice.UseRequestOrDefault
-        val preference = runCatching {
+        if (!SendSimPreferencePolicy.hasSomethingToApply(threadId, assertedSimRef)) {
+            return SimChoice.UseRequestOrDefault
+        }
+        // A send with no thread yet has no stored preference, but its assertion still binds it.
+        val preference = if (threadId <= 0L) null else runCatching {
             MessagesDatabase.get(context.applicationContext)
                 .conversationPreferenceDao()
                 .preferredSimRefBlocking(threadId)

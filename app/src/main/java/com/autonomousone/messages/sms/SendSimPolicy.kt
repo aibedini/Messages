@@ -227,6 +227,10 @@ object SendSimPreferencePolicy {
      * @param assertedRefWellFormed false when [assertedRef] is supplied but not parseable. Reported
      *   separately from "not active" because a malformed ref is a caller defect, not a missing SIM.
      */
+    /** False only for a send that has no conversation preference to read and names no line. */
+    fun hasSomethingToApply(threadId: Long, assertedRef: String?): Boolean =
+        threadId > 0L || assertedRef != null
+
     fun decide(
         conversationPreferredRef: String?,
         preferredAssertion: Assertion?,
@@ -263,9 +267,9 @@ object SendSimPreferencePolicy {
                 else -> when (assertedAssertion) {
                     is Assertion.Resolved -> Decision.Send(assertedAssertion.subscriptionId)
                     Assertion.NotActive -> Decision.Blocked(Block.ASSERTED_SIM_UNAVAILABLE)
-                    // An unreadable inventory is not proof the asserted line is gone, so this falls
-                    // back to the default rather than refusing a send the app cannot disprove.
-                    Assertion.InventoryUnavailable, null -> Decision.UsePlatformDefault
+                    // The request named a line. With the inventory unreadable it cannot be found, and
+                    // the default may be the other SIM.
+                    Assertion.InventoryUnavailable, null -> Decision.Blocked(Block.ASSERTED_SIM_UNAVAILABLE)
                 }
             }
         }

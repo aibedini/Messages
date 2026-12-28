@@ -1,5 +1,6 @@
 package com.autonomousone.messages.data
 
+import com.autonomousone.messages.gateway.GatewayPreferences
 import com.autonomousone.messages.companion.CompanionState
 import android.content.Context
 import android.provider.Telephony
@@ -528,6 +529,8 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
                 if (smsReady && mmsReady) {
                     Log.i(TAG, "SYNC_BOOTSTRAP_SKIPPED reason=both_sources_ready mode=TAIL_DELTA")
                     reconcile(ReconcileRequest.TailDelta)
+                    // Needs the mirrored conversations, so only once both sources are ready.
+                    syncScope.launch { republishSimPinsOnce() }
 
                     // P0-8: a restart must RESUME an interrupted history crawl.
                     //
@@ -1563,6 +1566,43 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
             )
             false
         }
+    }
+
+    /**
+     * Pins chosen before [emitConversationUpsertForThread] sealed its event never reached a linked
+     * device. Publishes each once, on a Primary only; an interrupted run goes on at the next start.
+     */
+    private suspend fun republishSimPinsOnce() {
+        if (CompanionState.processLinked || !GatewayPreferences(appContext).identityRegistered) return
+        val state = appContext.getSharedPreferences("sim_pin_republish", Context.MODE_PRIVATE)
+        val republisher = SimPinRepublisher(
+            cursor = { state.getLong("after", 0L) },
+            saveCursor = { state.edit().putLong("after", it).apply() },
+            page = { after, limit -> db.conversationPreferenceDao().pinnedSimsAfter(after, limit) },
+            publish = publish@{ pin ->
+                if (!syncAllowed) return@publish false
+                val conversation = db.conversationDao().byThread(pin.threadId) ?: return@publish true
+                val conversationId = conversationIdFor(pin.threadId)
+                // Hidden from the web: nothing is owed.
+                if (messagingPrefs.isHiddenFromWebConversation(conversationId) ||
+                    messagingPrefs.isHiddenFromWebAddress(conversation.rawAddress)
+                ) {
+                    return@publish true
+                }
+                emitConversationUpsertForThread(
+                    threadId = pin.threadId,
+                    conversationId = conversationId,
+                    preferredSim = GatewayEventFactory.PreferredSimPayload.Set(
+                        simRef = checkNotNull(pin.preferredSimRef),
+                        displayName = pin.preferredSimDisplayName,
+                        carrierName = pin.preferredSimCarrierName,
+                        slotIndex = pin.preferredSimSlotIndex
+                    )
+                )
+            }
+        )
+        runCatching { republisher.run() }
+            .onFailure { Log.w(TAG, "SIM pin republish stopped; retried at the next start", it) }
     }
 
     /**

@@ -1254,10 +1254,10 @@ class SecureCommandPoller(
     /** Report the DURABLE local state of a redelivered command (§58 honest). */
     private suspend fun ackIfTerminal(commandId: String) {
         val cmd = withContext(Dispatchers.IO) { repo.getCommand(commandId) } ?: return
-        val resultText = String(cmd.ciphertext, Charsets.UTF_8).take(120)
         when (cmd.state) {
             RemoteCommandEntity.STATE_COMPLETED -> ack(commandId, "COMPLETED", "already executed")
-            RemoteCommandEntity.STATE_FAILED -> ack(commandId, "FAILED", resultText)
+            // The stored cause. The payload is the sender's envelope, which says nothing about it.
+            RemoteCommandEntity.STATE_FAILED -> ack(commandId, "FAILED", cmd.lastErrorCode)
             else -> Unit // still in-flight locally; its own executor will report
         }
     }

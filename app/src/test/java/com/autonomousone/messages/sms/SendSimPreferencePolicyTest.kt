@@ -84,13 +84,36 @@ class SendSimPreferencePolicyTest {
     }
 
     @Test
-    fun `no preference with an unreadable inventory falls back to the default`() {
-        // The app cannot disprove the asserted line, and refusing every send because a SIM list was
-        // withheld would be worse than the failure it guards.
+    fun `no preference with an unreadable inventory blocks an asserted line`() {
+        // Deliberately changed: this used to fall back to the platform default, which on a dual-SIM
+        // phone can send from the other line than the one the requester was shown. A request that names
+        // a line goes out on that line or not at all. Sends that name none are unaffected.
         assertEquals(
-            Decision.UsePlatformDefault,
+            Decision.Blocked(Block.ASSERTED_SIM_UNAVAILABLE),
             decide(assertedRef = refA, assertedAssertion = Assertion.InventoryUnavailable)
         )
+        assertEquals(
+            Decision.Blocked(Block.ASSERTED_SIM_UNAVAILABLE),
+            decide(assertedRef = refA, assertedAssertion = null)
+        )
+    }
+
+    @Test
+    fun `an assertion is applied even before the message has a thread`() {
+        assertTrue(SendSimPreferencePolicy.hasSomethingToApply(0L, refA))
+        assertTrue(SendSimPreferencePolicy.hasSomethingToApply(7L, null))
+        assertEquals(false, SendSimPreferencePolicy.hasSomethingToApply(0L, null))
+    }
+
+    /** `SmsSender.chooseSim` needs a Context, so its wiring is checked in the source. */
+    @Test
+    fun `the sender asks the policy and reads a preference only for a real thread`() {
+        val body = java.io.File("src/main/java/com/autonomousone/messages/sms/SmsSender.kt").readText()
+            .substringAfter("private fun chooseSim(")
+            .substringBefore("private data class SimEvidence")
+        assertTrue("if (!SendSimPreferencePolicy.hasSomethingToApply(threadId, assertedSimRef))" in body)
+        assertTrue("val preference = if (threadId <= 0L) null else" in body)
+        assertEquals(false, "if (threadId <= 0L) return" in body)
     }
 
     // ── preference exists and resolves ───────────────────────────────────────
