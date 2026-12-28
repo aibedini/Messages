@@ -30,6 +30,14 @@ import com.autonomousone.messages.ui.screens.SettingsScreen
 import com.autonomousone.messages.ui.screens.SplashScreen
 import com.autonomousone.messages.ui.screens.StarredMessagesScreen
 import com.autonomousone.messages.onboarding.DeviceSms
+import android.content.Context
+import com.autonomousone.messages.companion.CompanionState
+import com.autonomousone.messages.companion.data.PhoneMirrorDatabase
+import com.autonomousone.messages.companion.notify.phoneTargetAllowed
+import com.autonomousone.messages.companion.ui.PhoneSpaceStore
+import com.autonomousone.messages.companion.ui.Space
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun AppNavigation(
@@ -115,10 +123,28 @@ fun AppNavigation(
             return@LaunchedEffect onNavigationConsumed()
         }
 
+        // The link's targets open over any screen; the others wait for one they can return from.
+        val ofTheLink = target is AppLaunchTarget.PhoneConversation || target == AppLaunchTarget.PhoneLinkScreen
         navController.currentBackStackEntryFlow.first { entry ->
             val route = entry.destination.route
-            route == Screen.Home.route || route?.startsWith("conversation/") == true ||
+            if (ofTheLink) route != null && route != "splash"
+            else route == Screen.Home.route || route?.startsWith("conversation/") == true ||
                 route?.startsWith("evechat") == true || route == Screen.PhoneThread.route
+        }
+
+        if (target is AppLaunchTarget.PhoneConversation && isMirrored(context, target.conversationId)) {
+            PhoneSpaceStore.get(context).select(Space.PHONE)
+            val current = navController.currentBackStackEntry?.arguments?.getString("conversationId")
+            if (current != target.conversationId) {
+                navController.navigate(Screen.PhoneThread.createRoute(target.conversationId)) {
+                    popUpTo(Screen.Home.route) { inclusive = false }
+                    launchSingleTop = true
+                }
+            }
+        }
+
+        if (target == AppLaunchTarget.PhoneLinkScreen) {
+            navController.navigate(Screen.LinkToPhone.route) { launchSingleTop = true }
         }
 
         if (target is AppLaunchTarget.SupportConversation) {
@@ -661,4 +687,12 @@ private fun MessageDetailsRoute(
             }
         }
     )
+}
+
+/** The activity is exported, so a conversation is opened only if this tablet's mirror has it. */
+private suspend fun isMirrored(context: Context, conversationId: String): Boolean = withContext(Dispatchers.IO) {
+    val linked = CompanionState.get(context).isLinked
+    // Without a link the mirror is not even opened.
+    val row = if (linked) PhoneMirrorDatabase.get(context).dao().conversation(conversationId) else null
+    phoneTargetAllowed(linked, row)
 }

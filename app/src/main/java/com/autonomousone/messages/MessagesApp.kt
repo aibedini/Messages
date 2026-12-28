@@ -22,6 +22,7 @@ import com.autonomousone.messages.companion.CompanionState
 import com.autonomousone.messages.companion.CompanionUnlinker
 import com.autonomousone.messages.companion.LinkStatus
 import com.autonomousone.messages.companion.send.OutboxWorker
+import com.autonomousone.messages.companion.sync.PhoneLink
 import com.autonomousone.messages.diagnostics.DebugFrameMetrics
 import com.autonomousone.messages.diagnostics.DebugStrictMode
 import com.autonomousone.messages.diagnostics.DiagnosticsPreferences
@@ -66,6 +67,8 @@ class MessagesApp : Application() {
             OutboxWorker.enqueue(this, ExistingWorkPolicy.KEEP)
         }
         DiagnosticLog.initialize(this)
+        // Starts the link's service and worker while linked, also one made later in this process.
+        diagnosticsScope.launch { PhoneLink.follow(this@MessagesApp) }
         com.autonomousone.messages.evechat.EveChatSession.get(this).install()
         com.autonomousone.messages.sms.SmsCallHoldWorker.resumeIfNeeded(this)
         // Phase 2 observability: missing runtime permissions and Doze-style

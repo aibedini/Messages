@@ -954,4 +954,11 @@
     <string name="phone_reject_no_sim">Your phone has no active SIM.</string>
     <string name="phone_reject_thread">Your phone has not sent enough about this conversation yet.</string>
     <string name="phone_reject_storage">The message could not be saved on this tablet.</string>
+    <string name="phone_link_channel">Link to your phone</string>
+    <string name="phone_link_running_title">This tablet is linked to your phone</string>
+    <string name="phone_link_running_text">Keeping your phone\'s messages up to date.</string>
+    <string name="phone_notif_channel">Phone messages</string>
+    <string name="phone_notif_channel_desc">New messages from your phone</string>
+    <string name="phone_notif_from_phone">From your phone</string>
+    <string name="phone_notif_hidden_title">New message</string>
 </resources>

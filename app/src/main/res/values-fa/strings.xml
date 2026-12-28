@@ -947,4 +947,11 @@
     <string name="phone_reject_no_sim">گوشی سیم‌کارت فعالی ندارد.</string>
     <string name="phone_reject_thread">گوشی هنوز اطلاعات کافی از این گفت‌وگو نفرستاده است.</string>
     <string name="phone_reject_storage">ذخیرهٔ پیام در این تبلت ممکن نشد.</string>
+    <string name="phone_link_channel">پیوند با گوشی</string>
+    <string name="phone_link_running_title">این تبلت به گوشی پیوند دارد</string>
+    <string name="phone_link_running_text">پیام‌های گوشی به‌روز نگه داشته می‌شود.</string>
+    <string name="phone_notif_channel">پیام‌های گوشی</string>
+    <string name="phone_notif_channel_desc">پیام‌های تازهٔ گوشی</string>
+    <string name="phone_notif_from_phone">از گوشی</string>
+    <string name="phone_notif_hidden_title">پیام تازه</string>
 </resources>

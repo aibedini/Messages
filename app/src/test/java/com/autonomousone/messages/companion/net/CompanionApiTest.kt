@@ -145,6 +145,25 @@ class CompanionApiTest {
     }
 
     @Test
+    fun sseReassemblesSplitFramesAndSkipsComments() = runBlocking {
+        reply = Reply(
+            headers = mapOf("Content-Type" to "text/event-stream"),
+            stream = { out ->
+                for (piece in listOf(": keep-alive\n\nda", "ta: {\"type\":\"sync.", "available\"}", "\n\n: x\n",
+                    "data: {\"type\":\"device.revoked\"}\n\n")) {
+                    out.write(piece.toByteArray())
+                    out.flush()
+                    Thread.sleep(20)
+                }
+            },
+        )
+        val frames = withTimeout(10_000) { api.openSse().toList() }
+        assertEquals("sync.available", (frames.first() as ApiResult.Ok).value.getString("type"))
+        assertEquals(ApiResult.Revoked, frames.last())
+        assertEquals(2, frames.size)
+    }
+
+    @Test
     fun cancellingTheSseCollectorClosesTheConnection() = runBlocking {
         val closed = CountDownLatch(1)
         reply = Reply(headers = eventStream, stream = { out ->

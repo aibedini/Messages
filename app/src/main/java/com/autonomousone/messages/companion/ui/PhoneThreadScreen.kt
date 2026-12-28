@@ -68,6 +68,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.autonomousone.messages.R
+import com.autonomousone.messages.companion.notify.OpenPhoneThread
+import com.autonomousone.messages.companion.notify.PhoneMessageNotifier
 import com.autonomousone.messages.companion.send.CanRetry
 import com.autonomousone.messages.companion.send.SendRejection
 import com.autonomousone.messages.model.Sms
@@ -107,6 +109,12 @@ fun PhoneThreadScreen(navController: NavController, conversationId: String) {
     val linked = rememberIsLinked()
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
+    // While on screen it is not notified about, and what was is cancelled.
+    LifecycleResumeEffect(conversationId) {
+        OpenPhoneThread.shown(conversationId)
+        PhoneMessageNotifier(app).cancel(conversationId)
+        onPauseOrDispose { OpenPhoneThread.hidden(conversationId) }
+    }
     // Read only while someone is looking.
     LifecycleResumeEffect(state.loaded, state.unread) {
         if (state.loaded) viewModel.markRead()

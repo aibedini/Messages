@@ -22,6 +22,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.autonomousone.messages.companion.CompanionState
+import com.autonomousone.messages.companion.sync.PhoneLink
+import com.autonomousone.messages.companion.sync.PhoneLinkCoordinator
+import kotlinx.coroutines.launch
 import com.autonomousone.messages.event.SmsEventBus
 import com.autonomousone.messages.navigation.AppLaunchIntent
 import com.autonomousone.messages.navigation.AppLaunchTarget
@@ -224,6 +229,11 @@ class MainActivity : AppCompatActivity() {
         SmsEventBus.isAppInForeground = true
         if (::onboardingPreferences.isInitialized) refreshSystemState()
         SmsEventBus.notifyResume()
+        // A linked tablet catches up on every return, whichever screen is shown.
+        if (CompanionState.get(this).isLinked) {
+            PhoneLink.start(this)
+            lifecycleScope.launch { PhoneLinkCoordinator.get(this@MainActivity).run("resume") }
+        }
     }
 
     /** Warm delivery: share sheet targeting the already-running activity. */

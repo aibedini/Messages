@@ -5,6 +5,7 @@ import com.autonomousone.messages.companion.crypto.AndroidCompanionKeys
 import com.autonomousone.messages.companion.crypto.CompanionKeys
 import com.autonomousone.messages.companion.data.PhoneMirrorDatabase
 import com.autonomousone.messages.companion.net.CompanionApi
+import com.autonomousone.messages.companion.notify.PhoneMessageNotifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -78,7 +79,11 @@ class CompanionUnlinker(
                 state = CompanionState.get(app),
                 keys = AndroidCompanionKeys.get(app),
                 barrier = CompanionBarrier.get(app),
-                wipeMirror = { PhoneMirrorDatabase.get(app).erase() },
+                // Under the barrier, so nothing is posted after this.
+                wipeMirror = {
+                    runCatching { PhoneMessageNotifier(app).cancelAll() }
+                    PhoneMirrorDatabase.get(app).erase()
+                },
                 api = { origin, token -> CompanionApi(origin, token) },
             ).also { instance = it }
         }

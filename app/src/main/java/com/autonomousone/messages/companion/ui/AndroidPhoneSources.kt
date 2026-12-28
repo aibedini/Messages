@@ -10,6 +10,7 @@ import com.autonomousone.messages.companion.send.LineChoice
 import com.autonomousone.messages.companion.send.PhoneLineSender
 import com.autonomousone.messages.companion.send.PhoneLines
 import com.autonomousone.messages.companion.send.PhoneLinesState
+import com.autonomousone.messages.companion.sync.PhoneLinkCoordinator
 import com.autonomousone.messages.companion.sync.PhoneMirrorSync
 import com.autonomousone.messages.messaging.SimDiscoveryResult
 import com.autonomousone.messages.messaging.SimManager
@@ -18,7 +19,6 @@ import com.autonomousone.messages.navigation.ExternalComposeTarget
 import com.autonomousone.messages.navigation.Screen
 import com.autonomousone.messages.onboarding.DeviceSms
 import com.autonomousone.messages.repository.DraftRepository
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -34,25 +34,6 @@ private fun phoneLines(context: Context): Flow<PhoneLinesState> = flow {
     emitAll(lines.observe())
 }.flowOn(Dispatchers.IO)
 
-/**
- * The foreground's use of the existing entry points: sync until a pass has nothing left, then the
- * outbox. Arrivals are left unconfirmed, for whoever notifies.
- */
-private suspend fun refreshPhoneSpace(context: Context) = withContext(Dispatchers.IO) {
-    try {
-        val sync = PhoneMirrorSync.get(context)
-        var passes = 0
-        while (sync.sync("foreground").moreToDo && ++passes < MAX_PASSES) Unit
-        PhoneLineSender.get(context).flush()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        // The sync state carries what the screen shows; the next resume tries again.
-    }
-}
-
-private const val MAX_PASSES = 20
-
 class AndroidPhoneListSource(context: Context) : PhoneListSource {
     private val app = context.applicationContext
     private val dao = PhoneMirrorDatabase.get(app).dao()
@@ -64,7 +45,7 @@ class AndroidPhoneListSource(context: Context) : PhoneListSource {
     override val sync = PhoneMirrorSync.get(app).state
     override val lines = phoneLines(app)
     override suspend fun refresh() {
-        refreshPhoneSpace(app)
+        PhoneLinkCoordinator.get(app).run("foreground")
     }
 }
 
@@ -111,7 +92,7 @@ class AndroidPhoneThreadSource(context: Context, private val conversationId: Str
     override suspend fun markRead() = PhoneLineSender.get(app).markRead(conversationId)
 
     override suspend fun refresh() {
-        refreshPhoneSpace(app)
+        PhoneLinkCoordinator.get(app).run("foreground")
     }
 
     override suspend fun handOff(address: String, text: String): String {
