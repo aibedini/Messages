@@ -8,6 +8,7 @@ import com.autonomousone.messages.data.SegmentCallbackState.PENDING
 import com.autonomousone.messages.sms.CallSnapshot
 import com.autonomousone.messages.sms.HeldSend
 import com.autonomousone.messages.sms.SmsCallHoldPolicy
+import com.autonomousone.messages.sms.queueOrTakeBack
 import com.autonomousone.messages.sms.SmsCallHoldPolicy.Part
 import com.autonomousone.messages.sms.SmsSendFailure
 import org.junit.Assert.assertEquals
@@ -128,5 +129,22 @@ class SmsCallHoldPolicyTest {
         assertEquals(retry, HeldSend.fromJson(retry.toJson()))
         assertNull(HeldSend.fromJson("{oops"))
         assertNull(HeldSend.fromJson(null))
+    }
+
+    @Test
+    fun aResendThatCannotBeAnnouncedIsTakenBack() = kotlinx.coroutines.runBlocking {
+        val held = mutableListOf<Long>()
+        val failed = runCatching {
+            queueOrTakeBack({ held += 7L }, { held -= 7L }) { error("no work manager") }
+        }
+        assertTrue(failed.exceptionOrNull() is IllegalStateException)
+        assertTrue(held.isEmpty())
+
+        runCatching { queueOrTakeBack({ held += 7L }, { held -= 7L }) { throw kotlinx.coroutines.CancellationException() } }
+        assertTrue("a cancelled one was not reported as failed", held == listOf(7L))
+
+        held.clear()
+        queueOrTakeBack({ held += 8L }, { held -= 8L }) {}
+        assertTrue(held == listOf(8L))
     }
 }

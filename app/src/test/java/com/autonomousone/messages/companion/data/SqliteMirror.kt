@@ -17,6 +17,7 @@ internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore, Outbox
     var failWalk: (walk: Int) -> Boolean = { false }
     var conversationQueries = 0
     var failContactWrite = false
+    var failMetaDelete = false
 
     init {
         val schema = File("schemas/com.autonomousone.messages.companion.data.PhoneMirrorDatabase/1.json")
@@ -247,7 +248,10 @@ internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore, Outbox
     override suspend fun lockedMeta(after: String, limit: Int) =
         query(LOCKED_META_SQL, "after" to after, "limit" to limit) { MirrorMeta(it.getString("key"), it.getString("value")) }
     override suspend fun putMeta(row: MirrorMeta) = put("mirror_meta", "key" to row.key, "value" to row.value)
-    override suspend fun deleteMeta(key: String) = update(DELETE_META_SQL, "key" to key)
+    override suspend fun deleteMeta(key: String) {
+        check(!failMetaDelete) { "disk" }
+        update(DELETE_META_SQL, "key" to key)
+    }
 
     private fun ResultSet.key() =
         MirrorKey(getString("kind"), getString("keyId"), getString("scope"), getString("wrappedKey"))

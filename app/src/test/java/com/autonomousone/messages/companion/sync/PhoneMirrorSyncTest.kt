@@ -843,6 +843,54 @@ class PhoneMirrorSyncTest {
         assertEquals(0, sync.reportedCount)
     }
 
+    /** Each book is published whole, oldest first, and all of them lie in one server page. */
+    private fun booksInOnePage(complete: Int, chunks: Int) {
+        server.keyring += phone.contactsGrant()
+        for (book in 1..complete) {
+            for (index in 0 until chunks) {
+                server.contacts += phone.contacts(
+                    "CONTACTS_SNAPSHOT", "b$book", index, chunks, "${1_000_000 + book * 10 + index}" to "B$book-$index",
+                )
+            }
+        }
+    }
+
+    private fun assertLoaded(book: Int, chunks: Int) {
+        grantKeys()
+        assertTrue(run().caughtUp)
+        for (index in 0 until chunks) assertEquals("B$book-$index", name("${1_000_000 + book * 10 + index}"))
+        assertNull(name("${1_000_000 + (book - 1) * 10}"))
+    }
+
+    @Test fun ofTenBooksInOnePageTheNewestIsLoaded() {
+        booksInOnePage(complete = 10, chunks = 1)
+        assertLoaded(book = 10, chunks = 1)
+        assertNull(meta("contacts.waitingAfter"))
+    }
+
+    @Test fun ofSixLongerBooksInOnePageTheNewestIsLoaded() {
+        booksInOnePage(complete = 6, chunks = 2)
+        assertLoaded(book = 6, chunks = 2)
+        assertNull(meta("contacts.waitingAfter"))
+    }
+
+    @Test fun anIncompleteNewestBookGivesTheNewestCompleteOfMany() {
+        booksInOnePage(complete = 5, chunks = 1)
+        server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "part", 0, 2, "3333333" to "Part")
+        assertLoaded(book = 5, chunks = 1)
+        assertNull(name("3333333"))
+        assertTrue(meta("contacts.waitingAfter") != null)
+    }
+
+    @Test fun anArrivalWhoseConfirmationFailsIsStillRemembered() {
+        bootstrapped()
+        server.events += phone.message("m1", LINKED_AT)
+        unconfirmed()
+        db.failMetaDelete = true
+        assertTrue(runCatching { runBlocking { sync.confirmNotified(listOf("m1")) } }.isFailure)
+        assertEquals(1, sync.reportedCount)
+    }
+
     @Test fun arrivalsAreReportedBeforeThePhoneBookIsLoaded() {
         bootstrapped()
         server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "s1", 0, 1, "1111111" to "First")

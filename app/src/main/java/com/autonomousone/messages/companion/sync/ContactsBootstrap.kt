@@ -26,7 +26,7 @@ internal class ContactsBootstrap(
     /** Books still being put together, the one that gave a chunk longest ago first. */
     private val books = LinkedHashMap<String, Book>()
 
-    /** Books let go to bound memory, with their newest sequence. */
+    /** Books not held, with their newest sequence. */
     private val dropped = HashMap<String, Long>()
 
     suspend fun run() {
@@ -77,15 +77,29 @@ internal class ContactsBootstrap(
         val count = SyncWire.number(payload, "chunkCount") ?: return
         if (index < 0 || index >= count || id in dropped) return
         // Removed and put back, so that the order is that of the last chunk seen.
-        val book = books.remove(id) ?: Book(count)
-        books[id] = book
-        if (books.size > MAX_BOOKS) {
-            val stale = books.keys.first()
-            dropped[stale] = books.remove(stale)!!.latest
+        var book = books.remove(id)
+        if (book == null) {
+            // Newest first: a book first seen after one is complete is older than that one.
+            if (books.values.any { it.complete }) {
+                dropped[id] = item.event.sequence
+                return
+            }
+            book = Book(count)
         }
+        books[id] = book
         if (book.count != count) return
         book.chunks[index] = item
         book.latest = maxOf(book.latest, item.event.sequence)
+        if (books.size > MAX_BOOKS) evict(keep = id)
+    }
+
+    /** Lets go of the unfinished book silent the longest, never the newest one. */
+    private fun evict(keep: String) {
+        val newest = books.values.maxByOrNull { it.latest }
+        val stale = books.entries.firstOrNull { (id, book) -> id != keep && !book.complete && book !== newest }
+            ?: return
+        dropped[stale.key] = stale.value.latest
+        books.remove(stale.key)
     }
 
     companion object {

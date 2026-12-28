@@ -182,12 +182,12 @@ class PhoneMirrorSync(
     suspend fun confirmNotified(messageIds: Collection<String>) {
         val owner = stateOwner ?: return
         if (messageIds.isEmpty()) return
-        // Confirmed ones are never returned again, so there is nothing to remember about them.
-        reported.removeAll(messageIds.toSet())
         try {
             withContext(Dispatchers.IO) {
                 Mirror(store, barrier, owner).write { keepArrived { it !in messageIds } }
             }
+            // Only now are they never returned again; until then a pass must not stop early for them.
+            reported.removeAll(messageIds.toSet())
         } catch (e: LinkEndedException) {
             // Nothing left to remember.
         }

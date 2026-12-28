@@ -18,6 +18,7 @@ import com.autonomousone.messages.data.SendSegmentDao
 import com.autonomousone.messages.data.SendSegmentEntity
 import com.autonomousone.messages.data.TelephonySyncCoordinator
 import com.autonomousone.messages.utils.DiagnosticLog
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 /**
@@ -309,6 +310,23 @@ class SmsCallHoldStore(context: Context) {
     }
 }
 
+/**
+ * Queues a resend with [put] and announces it with [announce]. A failure of the latter is reported to
+ * the user as a failed message, so the entry is taken back with [remove]: it must not be sent later.
+ * A cancellation reports nothing, so the entry stays.
+ */
+internal suspend fun queueOrTakeBack(put: () -> Unit, remove: () -> Unit, announce: suspend () -> Unit) {
+    put()
+    try {
+        announce()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        remove()
+        throw e
+    }
+}
+
 /** Receiver-side half: turns a call-caused refusal into a queued resend instead of "Not sent". */
 object SmsCallRetry {
 
@@ -335,29 +353,30 @@ object SmsCallRetry {
         if (!eligible) return false
         val row = SmsProviderRow.read(context, rowId) ?: return false
         val code = segments.firstNotNullOfOrNull { it.callbackFailureCode }
-        store.put(
-            HeldSend(
-                rowId = rowId,
-                kind = HeldSend.Kind.RETRY,
-                phone = row.address,
-                // The line that actually carried the attempt, so the resend cannot change lines.
-                subscriptionIdOverride = subscriptionId.takeIf { it >= 0 },
-                smscOverride = null,
-                threadId = row.threadId,
-                assertedSimRef = null,
-                oneShotOverride = false,
-                heldAt = System.currentTimeMillis(),
-                failureCode = code
+        val held = HeldSend(
+            rowId = rowId,
+            kind = HeldSend.Kind.RETRY,
+            phone = row.address,
+            // The line that actually carried the attempt, so the resend cannot change lines.
+            subscriptionIdOverride = subscriptionId.takeIf { it >= 0 },
+            smscOverride = null,
+            threadId = row.threadId,
+            assertedSimRef = null,
+            oneShotOverride = false,
+            heldAt = System.currentTimeMillis(),
+            failureCode = code
+        )
+        queueOrTakeBack(put = { store.put(held) }, remove = { store.remove(rowId) }) {
+            store.recordRetry(rowId)
+            markSending(context, rowId)
+            DiagnosticLog.event(
+                "SMS_CALL_HOLD",
+                "row=$rowId state=RETRY_QUEUED code=${code ?: "none"} " +
+                    "retry=${retries + 1}/${SmsCallHoldPolicy.MAX_RETRIES} " +
+                    "parts=$partCount inCall=${SmsCallGuard.isInCall(context)}"
             )
-        )
-        store.recordRetry(rowId)
-        markSending(context, rowId)
-        DiagnosticLog.event(
-            "SMS_CALL_HOLD",
-            "row=$rowId state=RETRY_QUEUED code=${code ?: "none"} retry=${retries + 1}/${SmsCallHoldPolicy.MAX_RETRIES} " +
-                "parts=$partCount inCall=${SmsCallGuard.isInCall(context)}"
-        )
-        SmsCallHoldWorker.enqueue(context)
+            SmsCallHoldWorker.enqueue(context)
+        }
         return true
     }
 
