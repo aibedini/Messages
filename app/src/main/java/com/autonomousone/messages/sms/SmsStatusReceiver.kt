@@ -354,9 +354,16 @@ class SmsStatusReceiver : BroadcastReceiver() {
         }
         // Decided before anything says "failed": a message that will be resent after a call stays
         // pending, so that no linked device sees a failure that is not one.
-        val resendPending = !delivered &&
-            SmsCallRetry.onSentCallback(appContext, ledgerDao, rowId, partCount, subscriptionId) &&
-            nextStatus == Telephony.Sms.STATUS_FAILED
+        val queuedForResend = !delivered && try {
+            SmsCallRetry.onSentCallback(appContext, ledgerDao, rowId, partCount, subscriptionId)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Unknown is "not queued": the status, verdict and refresh below must still happen.
+            Log.w(TAG, "call-retry check failed row=$rowId", e)
+            false
+        }
+        val resendPending = queuedForResend && nextStatus == Telephony.Sms.STATUS_FAILED
         if (!resendPending) {
             updateProvider(context, rowId, nextStatus, delivered && nextStatus == Telephony.Sms.STATUS_COMPLETE)
         }

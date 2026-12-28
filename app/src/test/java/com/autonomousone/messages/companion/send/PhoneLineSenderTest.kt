@@ -102,7 +102,7 @@ class PhoneLineSenderTest {
     private fun rows() = runBlocking { db.allOutbox() }
     private fun view(id: String) = runBlocking {
         val row = db.outbox(id)!!
-        SendStatus.of(row, SendMatch.match(db.allOutbox(), messages())[id])
+        SendStatus.of(row, SendMatch.exact(row, messages()))
     }
 
     private suspend fun messages() = db.allOutbox().flatMap {
@@ -480,8 +480,12 @@ class PhoneLineSenderTest {
         assertTrue(rows().isEmpty())
     }
 
-    @Test fun theOnlySameTextAfterThePressIsTheMessage() {
+    private fun complete() = server.commands.values.forEach { it.state = "COMPLETED" }
+
+    @Test fun theOnlySameTextAfterThePressTakesThePlaceOfACompletedRow() {
         val id = queue()
+        flush()
+        complete()
         unnamed("early", at = NOW - 121_000)
         flush()
         assertEquals("too old to be it", listOf(id), rows().map { it.clientMessageId })
@@ -490,9 +494,74 @@ class PhoneLineSenderTest {
         assertTrue(rows().isEmpty())
     }
 
+    @Test fun aCompletedCommandIsRemovedInTheSamePass() {
+        queue()
+        flush()
+        unnamed("m1")
+        complete()
+        flush()
+        assertTrue(rows().isEmpty())
+    }
+
+    @Test fun aGuessNeverDeletesFailsOrStopsAskingAboutAnUnfinishedRow() {
+        for (status in listOf(-1, 64)) {
+            val id = queue()
+            flush()
+            unnamed("typed on the phone", status)
+            val asked = server.statusFetches
+            flush()
+            assertEquals("$status", OutboxState.ACCEPTED, row(id)!!.state)
+            assertEquals("$status", asked + 1, server.statusFetches)
+            assertEquals("$status", CanRetry.NO, view(id).canRetry)
+            assertFalse(runBlocking { sender.retry(id, confirmed = true) })
+            complete()
+            flush()
+            runBlocking { sender.discard(id) }
+        }
+    }
+
+    @Test fun theSameTextTypedOnThePhoneLeavesAPostingRow() {
+        server.beforePost = { ApiResult.Network(IOException()) }
+        val id = queue()
+        flush()
+        assertEquals(OutboxState.POSTING, row(id)!!.state)
+        unnamed("typed on the phone")
+        flush()
+        assertEquals(listOf(id), rows().map { it.clientMessageId })
+        assertEquals(OutboxState.POSTING, row(id)!!.state)
+    }
+
+    @Test fun aTwinsMessageWithoutAnIdDoesNotRemoveTheOneStillPosting() {
+        val a = queue()
+        flush()
+        server.beforePost = { ApiResult.Network(IOException()) }
+        clock += 1
+        val b = queue()
+        flush()
+        unnamed("a's message")
+        complete()
+        flush()
+        assertEquals(OutboxState.POSTING, row(b)!!.state)
+        assertEquals("two rows could claim it", listOf(a, b), rows().map { it.clientMessageId })
+    }
+
+    @Test fun aConfirmedRetryIsNotFailedByTheOldMessageWithoutAnId() {
+        val id = queue()
+        flush()
+        server.commands.values.single().run { state = "FAILED"; result = "SMS_SEND_FAILED" }
+        flush()
+        unnamed("old", status = 64)
+        clock += 60_000
+        assertTrue(runBlocking { sender.retry(id, confirmed = true) })
+        flush()
+        flush()
+        assertEquals(OutboxState.ACCEPTED, rows().single().state)
+    }
+
     @Test fun twoSameTextsMatchNothing() {
         queue()
         flush()
+        complete()
         unnamed("m1")
         unnamed("m2")
         flush()
@@ -503,6 +572,7 @@ class PhoneLineSenderTest {
         queue()
         queue()
         flush()
+        complete()
         unnamed("m1")
         flush()
         assertEquals(2, rows().size)

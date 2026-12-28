@@ -93,24 +93,6 @@ object SmsCallHoldPolicy {
      * One confirmed or ambiguous part means something may have left the phone, and a resend could
      * duplicate it.
      */
-    /**
-     * True while some parts have not answered and every answer of this attempt would be resent: it is
-     * too early to say the message failed.
-     */
-    fun mayRetryAfterMoreParts(
-        parts: List<Part>,
-        partCount: Int,
-        callContext: Boolean,
-        retriesSoFar: Int,
-        lastDispatchAt: Long
-    ): Boolean {
-        val answered = parts.filter {
-            it.state != SegmentCallbackState.PENDING && (it.callbackAt ?: 0L) >= lastDispatchAt
-        }
-        return answered.size < partCount &&
-            shouldRetryAfterCall(answered, answered.size, callContext, retriesSoFar, lastDispatchAt)
-    }
-
     fun shouldRetryAfterCall(
         parts: List<Part>,
         partCount: Int,
@@ -330,10 +312,7 @@ class SmsCallHoldStore(context: Context) {
 /** Receiver-side half: turns a call-caused refusal into a queued resend instead of "Not sent". */
 object SmsCallRetry {
 
-    /**
-     * @return true when the message must not be shown as failed: it was queued for a resend, or the
-     *   parts still to answer may put it there.
-     */
+    /** @return true when the message was queued for a resend, so it must not be shown as failed. */
     suspend fun onSentCallback(
         context: Context,
         ledgerDao: SendSegmentDao,
@@ -346,12 +325,14 @@ object SmsCallRetry {
         val segments: List<SendSegmentEntity> = runCatching { ledgerDao.segmentsForRow(rowId) }.getOrDefault(emptyList())
         val retries = store.retries(rowId)
         val callContext = store.hadCallAtSubmit(rowId) || SmsCallGuard.isInCall(context)
-        val parts = segments.map { SmsCallHoldPolicy.Part(it.callbackState, it.callbackFailureCode, it.callbackAt) }
-        val lastDispatchAt = store.lastDispatchAt(rowId)
-        val eligible = SmsCallHoldPolicy.shouldRetryAfterCall(parts, partCount, callContext, retries, lastDispatchAt)
-        if (!eligible) {
-            return SmsCallHoldPolicy.mayRetryAfterMoreParts(parts, partCount, callContext, retries, lastDispatchAt)
-        }
+        val eligible = SmsCallHoldPolicy.shouldRetryAfterCall(
+            parts = segments.map { SmsCallHoldPolicy.Part(it.callbackState, it.callbackFailureCode, it.callbackAt) },
+            partCount = partCount,
+            callContext = callContext,
+            retriesSoFar = retries,
+            lastDispatchAt = store.lastDispatchAt(rowId)
+        )
+        if (!eligible) return false
         val row = SmsProviderRow.read(context, rowId) ?: return false
         val code = segments.firstNotNullOfOrNull { it.callbackFailureCode }
         store.put(

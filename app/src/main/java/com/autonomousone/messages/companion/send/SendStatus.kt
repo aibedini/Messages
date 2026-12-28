@@ -41,6 +41,8 @@ enum class SendStatus {
          * it, so the status never falls back to waiting.
          *
          * @param row null once the synced message has replaced it.
+         * @param message the row's [SendMatch.exact] message; a same-text guess must not decide a
+         *   status or a retry.
          */
         fun of(row: MirrorOutbox?, message: MirrorMessage?): SendStatusView {
             val command = when (row?.state) {

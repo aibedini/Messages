@@ -127,7 +127,7 @@ class PhoneLineSender(
      * [confirmed] is the user's answer for [CanRetry.AFTER_CONFIRMATION].
      */
     suspend fun retry(clientMessageId: String, confirmed: Boolean = false): Boolean = onRow(clientMessageId) { row ->
-        val allowed = when (SendStatus.of(row, evidence(row, store.allOutbox())).canRetry) {
+        val allowed = when (SendStatus.of(row, SendMatch.exact(row, candidates(row))).canRetry) {
             CanRetry.YES -> true
             CanRetry.AFTER_CONFIRMATION -> confirmed
             CanRetry.NO -> false
@@ -197,23 +197,19 @@ class PhoneLineSender(
         return done
     }
 
-    private suspend fun evidence(row: MirrorOutbox, rows: List<MirrorOutbox>): MirrorMessage? {
-        val candidates = store.sendCandidates(
-            row.clientMessageId, row.commandId, row.conversationId, row.body,
-            row.createdAt - SendMatch.CLOCK_SKEW_MS,
-        )
-        return SendMatch.match(rows, candidates)[row.clientMessageId]
-    }
+    private suspend fun candidates(row: MirrorOutbox): List<MirrorMessage> = store.sendCandidates(
+        row.clientMessageId, row.commandId, row.conversationId, row.body,
+        row.createdAt - SendMatch.CLOCK_SKEW_MS,
+    )
 
     private suspend fun drain(session: SendSession): Boolean {
         val pass = Pass(posting = clock() >= blockedUntil)
         val rows = store.allOutbox()
         for (row in rows) {
-            val message = evidence(row, rows)
+            val message = SendMatch.exact(row, candidates(row))
             when {
                 // The synced message takes the row's place once it has an outcome.
-                message != null && message.status != SendStatus.PENDING_STATUS &&
-                    message.status != SendStatus.FAILED_STATUS ->
+                message != null && hasOutcome(message) ->
                     barrier.commit(session.deviceId) { store.deleteOutbox(row.clientMessageId) }
                 // A failed one keeps the row, for retry.
                 message?.status == SendStatus.FAILED_STATUS -> if (row.state != OutboxState.FAILED) {
@@ -222,8 +218,23 @@ class PhoneLineSender(
                 row.state == OutboxState.ACCEPTED || row.state == OutboxState.SENDING -> poll(session, pass, row)
                 row.state == OutboxState.QUEUED || row.state == OutboxState.POSTING -> submit(session, pass, row)
             }
+            removeIfCompletedAndShown(session, row.clientMessageId, rows)
         }
         return store.allOutbox().none { it.state in OutboxState.PENDING }
+    }
+
+    private fun hasOutcome(message: MirrorMessage) =
+        message.status != SendStatus.PENDING_STATUS && message.status != SendStatus.FAILED_STATUS
+
+    /**
+     * A completed command's message may carry neither id: then, and only then, the same-text guess
+     * takes the row's place. [rows] are the rivals that could claim the same message.
+     */
+    private suspend fun removeIfCompletedAndShown(session: SendSession, id: String, rows: List<MirrorOutbox>) {
+        val row = store.outbox(id)?.takeIf { it.state == OutboxState.SENT } ?: return
+        val rivals = rows.map { if (it.clientMessageId == id) row else it }
+        val message = SendMatch.match(rivals, candidates(row))[id] ?: return
+        if (hasOutcome(message)) barrier.commit(session.deviceId) { store.deleteOutbox(id) }
     }
 
     private suspend fun submit(session: SendSession, pass: Pass, row: MirrorOutbox) {

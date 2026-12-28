@@ -98,25 +98,6 @@ class SmsCallHoldPolicyTest {
         assertFalse(retry(listOf(failed(blocked)), retries = SmsCallHoldPolicy.MAX_RETRIES))
     }
 
-    @Test
-    fun `a long message waits for its other parts before it is called failed`() {
-        fun more(parts: List<Part>, count: Int, callContext: Boolean = false, retries: Int = 0, last: Long = 0L) =
-            SmsCallHoldPolicy.mayRetryAfterMoreParts(parts, count, callContext, retries, last)
-        val waiting = Part(PENDING, null, null)
-
-        assertTrue(more(listOf(failed(blocked), waiting), 2))
-        assertTrue("the second row is not written yet", more(listOf(failed(blocked)), 2))
-        assertTrue(more(listOf(failed(noService), waiting), 2, callContext = true))
-        assertTrue("a part left from the last attempt is not an answer",
-            more(listOf(failed(blocked, at = 200L), failed(blocked, at = 50L)), 2, last = 100L))
-
-        assertFalse("nothing says a call did it", more(listOf(failed(noService), waiting), 2))
-        assertFalse(more(listOf(Part(CONFIRMED, null, 100L), waiting), 2))
-        assertFalse(more(listOf(failed(blocked), waiting), 2, retries = SmsCallHoldPolicy.MAX_RETRIES))
-        assertFalse("all answered: the verdict is shouldRetryAfterCall's", more(listOf(failed(blocked)), 1))
-        assertFalse(more(listOf(waiting, waiting), 2))
-    }
-
     /** The receiver needs a Context, so the order of its writes is checked in the source. */
     @Test
     fun `the retry is decided before anything says failed`() {
@@ -128,6 +109,15 @@ class SmsCallHoldPolicyTest {
             assertTrue(write, decided in 0 until body.indexOf(write))
             assertTrue(write, "resendPending" in body.substring(decided, body.indexOf(write)))
         }
+    }
+
+    @Test
+    fun `a failing retry check does not swallow the status`() {
+        val body = java.io.File("src/main/java/com/autonomousone/messages/sms/SmsStatusReceiver.kt").readText()
+            .substringAfter("val queuedForResend =").substringBefore("val resendPending =")
+        assertTrue("SmsCallRetry.onSentCallback(" in body)
+        assertTrue("catch (e: Exception)" in body)
+        assertTrue("false" in body.substringAfter("catch (e: Exception)"))
     }
 
     @Test

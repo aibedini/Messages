@@ -211,6 +211,10 @@ object SendSimPreferencePolicy {
         data object UsePlatformDefault : Decision
     }
 
+    /** False only for a send that has no conversation preference to read and names no line. */
+    fun hasSomethingToApply(threadId: Long, assertedRef: String?): Boolean =
+        threadId > 0L || assertedRef != null
+
     /**
      * @param conversationPreferredRef the conversation's stored `simRef`, or null/blank when it has
      *   none.
@@ -227,10 +231,6 @@ object SendSimPreferencePolicy {
      * @param assertedRefWellFormed false when [assertedRef] is supplied but not parseable. Reported
      *   separately from "not active" because a malformed ref is a caller defect, not a missing SIM.
      */
-    /** False only for a send that has no conversation preference to read and names no line. */
-    fun hasSomethingToApply(threadId: Long, assertedRef: String?): Boolean =
-        threadId > 0L || assertedRef != null
-
     fun decide(
         conversationPreferredRef: String?,
         preferredAssertion: Assertion?,

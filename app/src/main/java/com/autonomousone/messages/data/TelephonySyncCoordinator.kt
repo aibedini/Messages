@@ -1578,11 +1578,25 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
         val republisher = SimPinRepublisher(
             cursor = { state.getLong("after", 0L) },
             saveCursor = { state.edit().putLong("after", it).apply() },
-            page = { after, limit -> db.conversationPreferenceDao().pinnedSimsAfter(after, limit) },
-            publish = publish@{ pin ->
-                if (!syncAllowed) return@publish false
-                val conversation = db.conversationDao().byThread(pin.threadId) ?: return@publish true
-                val conversationId = conversationIdFor(pin.threadId)
+            owed = {
+                state.getStringSet("owed", emptySet()).orEmpty().associate {
+                    it.substringBefore(':').toLong() to it.substringAfter(':').toInt()
+                }
+            },
+            saveOwed = { owed ->
+                state.edit().putStringSet("owed", owed.map { "${it.key}:${it.value}" }.toSet()).apply()
+            },
+            page = { after, limit ->
+                db.conversationPreferenceDao().pinnedSimsAfter(after, limit).map { it.threadId }
+            },
+            canRun = { syncAllowed },
+            publish = publish@{ threadId ->
+                // Read now: the pin may have changed since the run began, or been cleared.
+                val pin = db.conversationPreferenceDao().get(threadId)
+                val simRef = pin?.preferredSimRef ?: return@publish true
+                // Not mirrored yet: try again at a later start.
+                val conversation = db.conversationDao().byThread(threadId) ?: return@publish false
+                val conversationId = conversationIdFor(threadId)
                 // Hidden from the web: nothing is owed.
                 if (messagingPrefs.isHiddenFromWebConversation(conversationId) ||
                     messagingPrefs.isHiddenFromWebAddress(conversation.rawAddress)
@@ -1590,10 +1604,10 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
                     return@publish true
                 }
                 emitConversationUpsertForThread(
-                    threadId = pin.threadId,
+                    threadId = threadId,
                     conversationId = conversationId,
                     preferredSim = GatewayEventFactory.PreferredSimPayload.Set(
-                        simRef = checkNotNull(pin.preferredSimRef),
+                        simRef = simRef,
                         displayName = pin.preferredSimDisplayName,
                         carrierName = pin.preferredSimCarrierName,
                         slotIndex = pin.preferredSimSlotIndex
