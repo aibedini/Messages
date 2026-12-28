@@ -37,8 +37,11 @@ data class LockedPage(val events: List<SyncEvent>, val next: String?)
 object MirrorPage {
     internal const val LOCKED_PREFIX = "locked:"
 
-    /** Sequence of the newest contacts event applied. */
-    internal const val CONTACTS_SEQUENCE = "contacts.sequence"
+    /** Sequence of the newest full contacts snapshot: everything older than it is superseded. */
+    internal const val CONTACTS_FLOOR = "contacts.floor"
+
+    /** Sequence of the event that last named or removed one number. */
+    internal const val CONTACT_PREFIX = "contact.seq:"
 
     /**
      * A conversation the phone deleted keeps its rows; nothing of it is reported.
@@ -140,26 +143,43 @@ object MirrorPage {
     }
 
     /**
-     * An event older than one already applied (a retry after its key arrived) only fills gaps: it
-     * neither clears, deletes nor renames.
+     * Ordered per number, so an event retried after its key arrived still makes its own renames and
+     * deletions while nothing newer has spoken for those numbers.
      */
     private suspend fun contacts(rows: MirrorRows, event: SyncEvent, payload: JSONObject) {
-        val last = rows.meta(CONTACTS_SEQUENCE)?.toLongOrNull() ?: 0
-        val stale = event.sequence < last
-        if (!stale && payload.optBoolean("replaceAll") && payload.optInt("chunkIndex", -1) == 0) rows.clearContacts()
+        val floor = rows.meta(CONTACTS_FLOOR)?.toLongOrNull() ?: 0
+        if (event.sequence < floor) return
+        if (payload.optBoolean("replaceAll") && payload.optInt("chunkIndex", -1) == 0) {
+            // Later chunks and changes may already be here; only what is older goes.
+            for (contact in rows.allContacts()) {
+                if (contactSequence(rows, contact.normalizedPhone) < event.sequence) {
+                    rows.deleteContact(contact.normalizedPhone)
+                }
+            }
+            rows.putMeta(MirrorMeta(CONTACTS_FLOOR, event.sequence.toString()))
+        }
         val upserts = payload.optJSONArray("contacts")
         for (i in 0 until (upserts?.length() ?: 0)) {
             val contact = upserts!!.optJSONObject(i) ?: continue
             val phone = contact.opt("normalizedPhone") as? String ?: continue
             val name = contact.opt("displayName") as? String ?: continue
-            if (!stale || rows.contactName(phone) == null) rows.putContact(MirrorContact(phone, name))
+            if (claim(rows, phone, event)) rows.putContact(MirrorContact(phone, name))
         }
-        if (stale) return
         val deleted = payload.optJSONArray("deleted")
         for (i in 0 until (deleted?.length() ?: 0)) {
-            (deleted!!.opt(i) as? String)?.let { rows.deleteContact(it) }
+            val phone = deleted!!.opt(i) as? String ?: continue
+            if (claim(rows, phone, event)) rows.deleteContact(phone)
         }
-        rows.putMeta(MirrorMeta(CONTACTS_SEQUENCE, event.sequence.toString()))
+    }
+
+    private suspend fun contactSequence(rows: MirrorRows, phone: String): Long =
+        rows.meta(CONTACT_PREFIX + phone)?.toLongOrNull() ?: 0
+
+    /** True, and remembered, unless a newer event already spoke for [phone]. */
+    private suspend fun claim(rows: MirrorRows, phone: String, event: SyncEvent): Boolean {
+        if (event.sequence < contactSequence(rows, phone)) return false
+        rows.putMeta(MirrorMeta(CONTACT_PREFIX + phone, event.sequence.toString()))
+        return true
     }
 
     private suspend fun retitle(rows: MirrorRows) {

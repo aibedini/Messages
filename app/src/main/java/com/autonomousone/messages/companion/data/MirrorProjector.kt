@@ -32,6 +32,7 @@ object MirrorProjector {
                 messageId = id, conversationId = conversation, dateMs = current?.dateMs ?: event.sortKey ?: 0,
                 direction = current?.direction.orEmpty(), revision = event.revision ?: 0,
                 sequence = event.sequence, sourceOrder = event.sourceOrder, tombstone = true,
+                createdOrder = current?.createdOrder ?: 0,
             )
         }
         if (current != null && !isNewer(event, current)) return null
@@ -60,6 +61,7 @@ object MirrorProjector {
             revision = event.revision ?: 0,
             sequence = event.sequence,
             sourceOrder = event.sourceOrder,
+            createdOrder = known?.createdOrder ?: event.sourceOrder.takeIf { it > 0 } ?: event.sequence,
             locked = pending != null,
             rawEvent = pending,
         )
@@ -154,6 +156,7 @@ object MirrorProjector {
             androidThreadId = payload.long("androidThreadId")?.takeIf { it > 0 } ?: base.androidThreadId,
             preview = payload.opt("lastMessagePreview") as? String ?: base.preview,
             lastAt = lastAt,
+            headOrder = if (lastAt == base.lastAt) base.headOrder else 0,
             summaryLastAt = summaryAt ?: base.summaryLastAt,
             unreadCount = unread ?: base.unreadCount,
             readAtMs = if (unread == 0) maxOf(base.readAtMs, lastAt) else base.readAtMs,
@@ -190,14 +193,19 @@ object MirrorProjector {
     ): MirrorConversation {
         val base = conversation ?: MirrorConversation(after.conversationId)
         val readable = after.direction.isNotEmpty() && !after.tombstone
-        val head = readable && after.dateMs >= base.lastAt
+        // Between equal dates the later message stays ahead, whichever of them changed last.
+        val head = readable && (after.dateMs > base.lastAt ||
+            after.dateMs == base.lastAt && after.createdOrder >= base.headOrder)
         var row = base.copy(lastSequence = maxOf(base.lastSequence, event.sequence))
         if (head) {
-            row = row.copy(preview = after.body, lastAt = after.dateMs)
+            row = row.copy(preview = after.body, lastAt = after.dateMs, headOrder = after.createdOrder)
         } else if (removesHead(conversation, before, after)) {
-            row = row.copy(preview = newest?.body.orEmpty(), lastAt = newest?.dateMs ?: base.lastAt)
+            row = row.copy(
+                preview = newest?.body.orEmpty(), lastAt = newest?.dateMs ?: base.lastAt,
+                headOrder = newest?.createdOrder ?: 0,
+            )
         } else if (!after.tombstone && after.direction.isEmpty() && after.dateMs > base.lastAt) {
-            row = row.copy(lastAt = after.dateMs)
+            row = row.copy(lastAt = after.dateMs, headOrder = 0)
         }
         if (readable && (head || base.address.isEmpty())) {
             row = row.copy(

@@ -182,6 +182,80 @@ class MirrorSqlTest {
         assertEquals("Kept", name("3333333"))
     }
 
+    private fun book(vararg entries: Pair<String, String>) = JSONObject().put(
+        "contacts",
+        JSONArray(entries.map { JSONObject().put("normalizedPhone", it.first).put("displayName", it.second) }),
+    )
+
+    private fun contactsEvent(type: String, order: Long) = event(type, order = order, conversationId = "contacts")
+
+    private fun name(phone: String) = runBlocking { db.contactName(phone) }
+
+    @Test fun aRetriedOlderContactChangeKeepsItsOwnRenamesAndDeletions() {
+        apply(contactsEvent("CONTACTS_SNAPSHOT", 1) to book("1111111" to "A", "2222222" to "B", "3333333" to "C"))
+        val older = contactsEvent("CONTACTS_CHANGED", 2)
+        apply(older to null)
+        apply(contactsEvent("CONTACTS_CHANGED", 3) to book("3333333" to "Newest"))
+        apply(older to book("1111111" to "Renamed", "3333333" to "Older").put("deleted", JSONArray().put("2222222")))
+        assertEquals("Renamed", name("1111111"))
+        assertNull(name("2222222"))
+        assertEquals("Newest", name("3333333"))
+    }
+
+    @Test fun aRetriedOlderChangeDoesNotUndoANewerDeletion() {
+        apply(contactsEvent("CONTACTS_SNAPSHOT", 1) to book("1111111" to "A"))
+        val older = contactsEvent("CONTACTS_CHANGED", 2)
+        apply(older to null)
+        apply(contactsEvent("CONTACTS_CHANGED", 3) to JSONObject().put("deleted", JSONArray().put("1111111")))
+        apply(older to book("1111111" to "Back"))
+        assertNull(name("1111111"))
+    }
+
+    @Test fun aRetriedFirstSnapshotChunkDropsOldNamesAndKeepsLaterChunks() {
+        apply(contactsEvent("CONTACTS_SNAPSHOT", 1) to book("9999999" to "Gone"))
+        val first = contactsEvent("CONTACTS_SNAPSHOT", 2)
+        apply(first to null)
+        apply(contactsEvent("CONTACTS_SNAPSHOT", 3) to book("2222222" to "Second chunk").put("replaceAll", true).put("chunkIndex", 1))
+        apply(first to book("1111111" to "First chunk").put("replaceAll", true).put("chunkIndex", 0))
+        assertNull(name("9999999"))
+        assertEquals("First chunk", name("1111111"))
+        assertEquals("Second chunk", name("2222222"))
+    }
+
+    @Test fun nothingOlderThanAFullSnapshotComesBack() {
+        val stale = contactsEvent("CONTACTS_CHANGED", 1)
+        apply(stale to null)
+        apply(contactsEvent("CONTACTS_SNAPSHOT", 2) to book("1111111" to "A").put("replaceAll", true).put("chunkIndex", 0))
+        apply(stale to book("2222222" to "Removed since"))
+        assertNull(name("2222222"))
+    }
+
+    @Test fun onEqualDatesTheLaterMessageStaysTheHead() {
+        apply(created("m1", 1, 100, body = "first"), created("m2", 2, 100, body = "second"))
+        assertEquals("second", conv().preview)
+        apply(event("MESSAGE_STATUS_CHANGED", order = 3) to message("m1", body = "first", dateMs = 100))
+        assertEquals("second", conv().preview)
+        assertEquals(listOf("m1", "m2"), db.ids(OBSERVE_MESSAGES_SQL, "messageId", "conversationId" to "c1", "limit" to 9))
+        apply(event("MESSAGE_UPDATED", order = 4) to message("m2", body = "second, edited", dateMs = 100))
+        assertEquals("second, edited", conv().preview)
+        apply(created("m3", 5, 100, body = "third"))
+        apply(event("MESSAGE_STATUS_CHANGED", order = 6) to message("m1", body = "first", dateMs = 100))
+        apply(event("MESSAGE_DELETED", order = 7) to JSONObject().put("messageId", "m3"))
+        assertEquals("second, edited", conv().preview)
+    }
+
+    @Test fun installingAKeyAgainForgetsTheFirstWrappedCopy() {
+        var wraps = 0
+        val forgotten = mutableListOf<String>()
+        val store = MirrorKeyStore(db, object : KeyWrapper {
+            override fun wrap(raw: ByteArray) = "wrapped-${++wraps}"
+            override fun unwrap(wrapped: String) = ByteArray(32)
+            override fun forget(wrapped: String) { forgotten += wrapped }
+        })
+        repeat(2) { store.install(ContentKey(KeyKind.ACCOUNT, "k1", "READ_MESSAGES", ByteArray(32))) }
+        assertEquals(listOf("wrapped-1"), forgotten)
+    }
+
     @Test fun aDeletedConversationIsLeftOutUntilASummaryReturns() {
         apply(created("m1", 1, 100))
         apply(event("CONVERSATION_DELETED", order = 5) to JSONObject().put("conversationId", "c1"))
@@ -340,14 +414,15 @@ private class SqliteMirror : MirrorRows, MirrorKeyRows {
         getString("messageId"), getString("conversationId"), getString("direction"), getString("body"),
         getLong("dateMs"), getInt("status"), getString("address"), getString("contactName"), getBoolean("read"),
         getString("clientMessageId"), getString("originCommandId"), getString("simRef"), getLong("revision"),
-        getLong("sequence"), getLong("sourceOrder"), getBoolean("locked"), getBoolean("tombstone"),
+        getLong("sequence"), getLong("sourceOrder"), getLong("createdOrder"), getBoolean("locked"),
+        getBoolean("tombstone"),
         getString("rawEvent"),
     )
 
     private fun ResultSet.conversation() = MirrorConversation(
         getString("conversationId"), getString("title"), getString("address"), getString("contactName"),
         getObject("androidThreadId")?.let { (it as Number).toLong() }, getString("preferredSimRef"),
-        getString("preview"), getLong("lastAt"), getInt("unreadCount"), getLong("lastSequence"),
+        getString("preview"), getLong("lastAt"), getLong("headOrder"), getInt("unreadCount"), getLong("lastSequence"),
         getLong("metadataSequence"), getLong("sourceOrder"), getLong("metadataSortKey"), getLong("summaryLastAt"),
         getLong("simSourceOrder"), getLong("simSequence"), getLong("readAtMs"), getBoolean("tombstone"),
     )
@@ -361,7 +436,7 @@ private class SqliteMirror : MirrorRows, MirrorKeyRows {
             "direction" to direction, "body" to body, "dateMs" to dateMs, "status" to status, "address" to address,
             "contactName" to contactName, "read" to read, "clientMessageId" to clientMessageId,
             "originCommandId" to originCommandId, "simRef" to simRef, "revision" to revision, "sequence" to sequence,
-            "sourceOrder" to sourceOrder, "locked" to locked, "tombstone" to tombstone, "rawEvent" to rawEvent,
+            "sourceOrder" to sourceOrder, "createdOrder" to createdOrder, "locked" to locked, "tombstone" to tombstone, "rawEvent" to rawEvent,
         )
     }
 
@@ -386,7 +461,7 @@ private class SqliteMirror : MirrorRows, MirrorKeyRows {
             "mirror_conversations", "conversationId" to conversationId, "title" to title, "address" to address,
             "contactName" to contactName, "androidThreadId" to androidThreadId,
             "preferredSimRef" to preferredSimRef, "preview" to preview, "lastAt" to lastAt,
-            "unreadCount" to unreadCount, "lastSequence" to lastSequence, "metadataSequence" to metadataSequence,
+            "headOrder" to headOrder, "unreadCount" to unreadCount, "lastSequence" to lastSequence, "metadataSequence" to metadataSequence,
             "sourceOrder" to sourceOrder, "metadataSortKey" to metadataSortKey, "summaryLastAt" to summaryLastAt,
             "simSourceOrder" to simSourceOrder, "simSequence" to simSequence, "readAtMs" to readAtMs,
             "tombstone" to tombstone,

@@ -23,6 +23,8 @@ data class MirrorConversation(
     /** Empty when no readable message is known (locked or empty). */
     val preview: String = "",
     val lastAt: Long = 0,
+    /** [MirrorMessage.createdOrder] of the message at [lastAt]; 0 when a summary set the time. */
+    val headOrder: Long = 0,
     val unreadCount: Int = 0,
     val lastSequence: Long = 0,
     /** Sequence, enqueue order and sort key of the newest conversation event applied. */
@@ -42,7 +44,7 @@ data class MirrorConversation(
     tableName = "mirror_messages",
     indices = [
         Index("conversationId", "dateMs"),
-        Index("conversationId", "tombstone", "direction", "dateMs", "sequence"),
+        Index("conversationId", "tombstone", "direction", "dateMs", "createdOrder"),
         Index("clientMessageId"),
         Index("locked", "messageId"),
     ],
@@ -65,6 +67,8 @@ data class MirrorMessage(
     val revision: Long = 0,
     val sequence: Long = 0,
     val sourceOrder: Long = 0,
+    /** Order of the event that first made the message readable; breaks ties between equal dates. */
+    val createdOrder: Long = 0,
     val locked: Boolean = false,
     val tombstone: Boolean = false,
     /** The newest event still waiting for its key, as JSON; null otherwise. */

@@ -17,7 +17,7 @@ internal const val OBSERVE_MESSAGES_SQL =
     "SELECT * FROM (SELECT * FROM mirror_messages WHERE conversationId = :conversationId AND +tombstone = 0 " +
         "AND NOT EXISTS (SELECT 1 FROM mirror_conversations c " +
         "WHERE c.conversationId = :conversationId AND c.tombstone = 1) " +
-        "ORDER BY dateMs DESC, sequence DESC LIMIT :limit) ORDER BY dateMs, sequence"
+        "ORDER BY dateMs DESC, createdOrder DESC LIMIT :limit) ORDER BY dateMs, createdOrder"
 
 internal const val SEARCH_SQL =
     "SELECT * FROM mirror_conversations c WHERE c.tombstone = 0 AND c.lastAt > 0 AND (" +
@@ -31,10 +31,10 @@ internal const val MESSAGE_SQL = "SELECT * FROM mirror_messages WHERE messageId 
 /** One index seek per direction: locked placeholders (empty direction) are never walked. */
 internal const val NEWEST_MESSAGE_SQL =
     "SELECT * FROM (SELECT * FROM mirror_messages WHERE conversationId = :conversationId AND tombstone = 0 " +
-        "AND direction = 'in' ORDER BY dateMs DESC, sequence DESC LIMIT 1) UNION ALL " +
+        "AND direction = 'in' ORDER BY dateMs DESC, createdOrder DESC LIMIT 1) UNION ALL " +
         "SELECT * FROM (SELECT * FROM mirror_messages WHERE conversationId = :conversationId AND tombstone = 0 " +
-        "AND direction = 'out' ORDER BY dateMs DESC, sequence DESC LIMIT 1) " +
-        "ORDER BY dateMs DESC, sequence DESC LIMIT 1"
+        "AND direction = 'out' ORDER BY dateMs DESC, createdOrder DESC LIMIT 1) " +
+        "ORDER BY dateMs DESC, createdOrder DESC LIMIT 1"
 internal const val COUNT_UNREAD_SQL =
     "SELECT COUNT(*) FROM mirror_messages WHERE conversationId = :conversationId AND dateMs > :after " +
         "AND direction = 'in' AND read = 0 AND tombstone = 0"
@@ -97,7 +97,8 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows {
         deleteConversations()
         deleteLockedMeta()
         // A new replica may number its events from the start again.
-        deleteMeta(MirrorPage.CONTACTS_SEQUENCE)
+        deleteContactOrder()
+        deleteMeta(MirrorPage.CONTACTS_FLOOR)
     }
 
     /** Unlink: nothing of the phone stays, including cached key plaintext. */
@@ -213,4 +214,7 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows {
 
     @Query("DELETE FROM mirror_meta WHERE `key` LIKE 'locked:%'")
     protected abstract suspend fun deleteLockedMeta()
+
+    @Query("DELETE FROM mirror_meta WHERE `key` LIKE 'contact.seq:%'")
+    protected abstract suspend fun deleteContactOrder()
 }

@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "6c9bb41e37d24e3f3b189b600136fdd3",
+    "identityHash": "cd2fe16d4312bf596aa4fcdd1d8f275c",
     "entities": [
       {
         "tableName": "mirror_conversations",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`conversationId` TEXT NOT NULL, `title` TEXT NOT NULL, `address` TEXT NOT NULL, `contactName` TEXT, `androidThreadId` INTEGER, `preferredSimRef` TEXT, `preview` TEXT NOT NULL, `lastAt` INTEGER NOT NULL, `unreadCount` INTEGER NOT NULL, `lastSequence` INTEGER NOT NULL, `metadataSequence` INTEGER NOT NULL, `sourceOrder` INTEGER NOT NULL, `metadataSortKey` INTEGER NOT NULL, `summaryLastAt` INTEGER NOT NULL, `simSourceOrder` INTEGER NOT NULL, `simSequence` INTEGER NOT NULL, `readAtMs` INTEGER NOT NULL, `tombstone` INTEGER NOT NULL, PRIMARY KEY(`conversationId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`conversationId` TEXT NOT NULL, `title` TEXT NOT NULL, `address` TEXT NOT NULL, `contactName` TEXT, `androidThreadId` INTEGER, `preferredSimRef` TEXT, `preview` TEXT NOT NULL, `lastAt` INTEGER NOT NULL, `headOrder` INTEGER NOT NULL, `unreadCount` INTEGER NOT NULL, `lastSequence` INTEGER NOT NULL, `metadataSequence` INTEGER NOT NULL, `sourceOrder` INTEGER NOT NULL, `metadataSortKey` INTEGER NOT NULL, `summaryLastAt` INTEGER NOT NULL, `simSourceOrder` INTEGER NOT NULL, `simSequence` INTEGER NOT NULL, `readAtMs` INTEGER NOT NULL, `tombstone` INTEGER NOT NULL, PRIMARY KEY(`conversationId`))",
         "fields": [
           {
             "fieldPath": "conversationId",
@@ -50,6 +50,12 @@
           {
             "fieldPath": "lastAt",
             "columnName": "lastAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "headOrder",
+            "columnName": "headOrder",
             "affinity": "INTEGER",
             "notNull": true
           },
@@ -135,7 +141,7 @@
       },
       {
         "tableName": "mirror_messages",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`messageId` TEXT NOT NULL, `conversationId` TEXT NOT NULL, `direction` TEXT NOT NULL, `body` TEXT NOT NULL, `dateMs` INTEGER NOT NULL, `status` INTEGER NOT NULL, `address` TEXT NOT NULL, `contactName` TEXT, `read` INTEGER NOT NULL, `clientMessageId` TEXT, `originCommandId` TEXT, `simRef` TEXT, `revision` INTEGER NOT NULL, `sequence` INTEGER NOT NULL, `sourceOrder` INTEGER NOT NULL, `locked` INTEGER NOT NULL, `tombstone` INTEGER NOT NULL, `rawEvent` TEXT, PRIMARY KEY(`messageId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`messageId` TEXT NOT NULL, `conversationId` TEXT NOT NULL, `direction` TEXT NOT NULL, `body` TEXT NOT NULL, `dateMs` INTEGER NOT NULL, `status` INTEGER NOT NULL, `address` TEXT NOT NULL, `contactName` TEXT, `read` INTEGER NOT NULL, `clientMessageId` TEXT, `originCommandId` TEXT, `simRef` TEXT, `revision` INTEGER NOT NULL, `sequence` INTEGER NOT NULL, `sourceOrder` INTEGER NOT NULL, `createdOrder` INTEGER NOT NULL, `locked` INTEGER NOT NULL, `tombstone` INTEGER NOT NULL, `rawEvent` TEXT, PRIMARY KEY(`messageId`))",
         "fields": [
           {
             "fieldPath": "messageId",
@@ -224,6 +230,12 @@
             "notNull": true
           },
           {
+            "fieldPath": "createdOrder",
+            "columnName": "createdOrder",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
             "fieldPath": "locked",
             "columnName": "locked",
             "affinity": "INTEGER",
@@ -259,17 +271,17 @@
             "createSql": "CREATE INDEX IF NOT EXISTS `index_mirror_messages_conversationId_dateMs` ON `${TABLE_NAME}` (`conversationId`, `dateMs`)"
           },
           {
-            "name": "index_mirror_messages_conversationId_tombstone_direction_dateMs_sequence",
+            "name": "index_mirror_messages_conversationId_tombstone_direction_dateMs_createdOrder",
             "unique": false,
             "columnNames": [
               "conversationId",
               "tombstone",
               "direction",
               "dateMs",
-              "sequence"
+              "createdOrder"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_mirror_messages_conversationId_tombstone_direction_dateMs_sequence` ON `${TABLE_NAME}` (`conversationId`, `tombstone`, `direction`, `dateMs`, `sequence`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_mirror_messages_conversationId_tombstone_direction_dateMs_createdOrder` ON `${TABLE_NAME}` (`conversationId`, `tombstone`, `direction`, `dateMs`, `createdOrder`)"
           },
           {
             "name": "index_mirror_messages_clientMessageId",
@@ -475,7 +487,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6c9bb41e37d24e3f3b189b600136fdd3')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'cd2fe16d4312bf596aa4fcdd1d8f275c')"
     ]
   }
 }

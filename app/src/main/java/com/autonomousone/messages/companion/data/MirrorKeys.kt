@@ -37,11 +37,16 @@ class MirrorKeyStore(private val rows: MirrorKeyRows, private val wrapper: KeyWr
     /** Stores the key and zeroes [ContentKey.raw]. */
     fun install(key: ContentKey) {
         try {
+            val previous = rows.keyRow(key.kind.name, key.keyId)?.wrappedKey
             rows.putKey(MirrorKey(key.kind.name, key.keyId, key.scope, wrapper.wrap(key.raw)))
+            // Wrapping again gives new text; the old one would stay cached past unlink.
+            previous?.let(wrapper::forget)
         } finally {
             key.raw.fill(0)
         }
     }
+
+    fun has(kind: KeyKind, keyId: String): Boolean = rows.keyRow(kind.name, keyId) != null
 
     /** For unlink, before the rows are deleted. */
     fun forgetCached() = rows.allKeys().forEach { wrapper.forget(it.wrappedKey) }
