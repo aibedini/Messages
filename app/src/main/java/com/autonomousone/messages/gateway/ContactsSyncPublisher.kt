@@ -39,8 +39,67 @@ class ContactsSyncPublisher(
         const val CHANGED = "CONTACTS_CHANGED"
         const val MAX_CONTACTS_PER_EVENT = 100
 
-        internal fun <T> chunks(items: List<T>): List<List<T>> =
-            if (items.isEmpty()) listOf(emptyList()) else items.chunked(MAX_CONTACTS_PER_EVENT)
+        /**
+         * What one event's JSON may weigh. Encrypted, it grows by a third (base64, plus the
+         * escaping of "/") and by the envelope around it, and must stay under the 64 KiB that
+         * [com.autonomousone.messages.security.EventCryptoPolicy] accepts for content.
+         */
+        internal const val MAX_PAYLOAD_BYTES = 45 * 1024
+
+        /** The payload's own fields around the two lists. */
+        private const val PAYLOAD_FIELDS_BYTES = 256
+
+        /** At most [MAX_CONTACTS_PER_EVENT] items and, unless one alone is larger, [maxBytes]. */
+        internal fun <T> chunks(
+            items: List<T>,
+            maxBytes: Int = Int.MAX_VALUE,
+            sizeOf: (T) -> Int = { 0 },
+        ): List<List<T>> {
+            val pages = mutableListOf<MutableList<T>>(mutableListOf())
+            var bytes = 0
+            for (item in items) {
+                val size = sizeOf(item)
+                val page = pages.last()
+                if (page.size == MAX_CONTACTS_PER_EVENT || (page.isNotEmpty() && size > maxBytes - bytes)) {
+                    pages.add(mutableListOf())
+                    bytes = 0
+                }
+                pages.last().add(item)
+                bytes += size
+            }
+            return pages
+        }
+
+        /**
+         * The event payloads of one publication, numbered as readers expect them. Deleted numbers
+         * go first. A contact too large for any event loses its thumbnail, and if it still does not
+         * fit it is left out, so that the others arrive.
+         */
+        internal fun payloads(
+            type: String,
+            snapshotId: String,
+            contacts: List<JSONObject>,
+            deleted: List<String>,
+        ): List<JSONObject> {
+            val room = MAX_PAYLOAD_BYTES - PAYLOAD_FIELDS_BYTES
+            // One byte more than the item, for the comma that follows it.
+            fun size(item: Any) =
+                (if (item is String) JSONObject.quote(item) else item.toString()).toByteArray().size + 1
+            val fitting = contacts.mapNotNull { contact ->
+                if (size(contact) <= room) return@mapNotNull contact
+                JSONObject(contact.toString()).put("photoThumbBase64", JSONObject.NULL).takeIf { size(it) <= room }
+            }
+            val pages = chunks<Any>(deleted + fitting, room, ::size)
+            return pages.mapIndexed { index, page ->
+                JSONObject()
+                    .put("snapshotId", snapshotId)
+                    .put("chunkIndex", index)
+                    .put("chunkCount", pages.size)
+                    .put("replaceAll", type == SNAPSHOT)
+                    .put("contacts", JSONArray(page.filterIsInstance<JSONObject>()))
+                    .put("deleted", JSONArray(page.filterIsInstance<String>()))
+            }
+        }
     }
 
     private data class ContactRecord(
@@ -110,15 +169,8 @@ class ContactsSyncPublisher(
 
     private suspend fun publish(type: String, contacts: List<ContactRecord>, deleted: List<String>) {
         val snapshotId = UUID.randomUUID().toString()
-        val pages = chunks(contacts)
-        pages.forEachIndexed { index, page ->
-            val payload = JSONObject()
-                .put("snapshotId", snapshotId)
-                .put("chunkIndex", index)
-                .put("chunkCount", pages.size)
-                .put("replaceAll", type == SNAPSHOT)
-                .put("contacts", JSONArray().apply { page.forEach { put(it.json()) } })
-                .put("deleted", JSONArray().apply { if (index == 0) deleted.forEach(::put) })
+        val pages = payloads(type, snapshotId, contacts.map { it.json() }, deleted)
+        pages.forEachIndexed { index, payload ->
             val eventId = UUID.nameUUIDFromBytes("contacts:$type:$snapshotId:$index".toByteArray()).toString()
             db.withTransaction {
                 val plain = GatewayEventFactory.outboxRow(
