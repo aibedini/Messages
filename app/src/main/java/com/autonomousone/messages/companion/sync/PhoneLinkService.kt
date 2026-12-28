@@ -68,7 +68,7 @@ class PhoneLinkService : Service() {
         if (deviceId == null || origin == null) return@coroutineScope
         val news = Channel<Unit>(Channel.CONFLATED)
         val coordinator = PhoneLinkCoordinator.get(this@PhoneLinkService)
-        val runs = launch { for (signal in news) coordinator.run("sse") }
+        val runs = launch { coordinator.keepUp(news) }
         val api = CompanionApi(origin, state::token)
         SseClient(open = api::openSse, networkChanges = networkChanges(), elapsed = SystemClock::elapsedRealtime)
             .run { news.trySend(Unit) }
