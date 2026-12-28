@@ -64,11 +64,12 @@ internal object CryptoFixtures {
             origin: String = ORIGIN,
             transcript: String = TRANSCRIPT,
             encryptionKey: String = encryptionB64,
+            keyId: String = "history-1",
         ): SyncEvent {
-            val fields = arrayOf("history-1", DEVICE, origin, trustSequence.toString(), transcript, encryptionKey)
+            val fields = arrayOf(keyId, DEVICE, origin, trustSequence.toString(), transcript, encryptionKey)
             val w = wrapped(raw, MessageCrypto.binding("GMweb-history-key-v3", *fields))
             return event("HISTORY_KEY_GRANT", 3, JSONObject().put("v", 3).put("kind", "history-key-grant")
-                .put("keyId", "history-1").put("deviceId", DEVICE).put("origin", origin)
+                .put("keyId", keyId).put("deviceId", DEVICE).put("origin", origin)
                 .put("trustSequence", trustSequence).put("pairingTranscriptHash", transcript)
                 .put("encryptionPublicKey", encryptionKey).put("wrappedKey", w)
                 .put("rootSignature", sign(root, MessageCrypto.binding("GMweb-history-key-signature-v3", *fields, w))))

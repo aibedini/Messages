@@ -30,7 +30,8 @@ data class ContentKey(val kind: KeyKind, val keyId: String, val scope: String, v
  * says nothing about the grant: the caller must not advance the key cursor past it.
  */
 sealed interface GrantResult {
-    data class Installed(val key: ContentKey) : GrantResult
+    /** [trustSequence] is the one a history grant was signed for; other grants carry none. */
+    data class Installed(val key: ContentKey, val trustSequence: Long? = null) : GrantResult
     data object ForOtherDevice : GrantResult
     data object PriorPairing : GrantResult
     data class Invalid(val reason: String) : GrantResult

@@ -89,8 +89,12 @@ class GrantOpenerTest {
         assertEquals(GrantResult.PriorPairing, tablet.opener().open(tablet.history(raw, trustSequence = 6)))
     }
 
+    @Test fun aHistoryGrantSignedAfterAnAccessChangeInstallsWithItsSequence() {
+        val result = tablet.opener().open(tablet.history(raw, trustSequence = 9))
+        assertEquals(9L, (result as GrantResult.Installed).trustSequence)
+    }
+
     @Test fun historyGrantMustMatchThisPairing() {
-        assertInvalid(tablet.opener().open(tablet.history(raw, trustSequence = 8)))
         assertInvalid(tablet.opener().open(tablet.history(raw, trustSequence = 0)))
         assertInvalid(tablet.opener().open(tablet.history(raw, origin = "https://evil.example")))
         assertInvalid(tablet.opener().open(tablet.history(raw, transcript = "other")))

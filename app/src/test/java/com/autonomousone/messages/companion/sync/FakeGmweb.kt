@@ -22,6 +22,9 @@ internal class FakePhone {
 
     fun contactsGrant() = tablet.keyring(book, keyId = "key-contacts", domain = "CONTACTS_READ").at("g-contacts")
 
+    fun historyGrantAt(trustSequence: Long, keyId: String) =
+        tablet.history(MessageCrypto.randomKey(), trustSequence, keyId = keyId).at("g-$keyId")
+
     fun spareGrant(n: Int) = tablet.keyring(MessageCrypto.randomKey(), keyId = "spare-$n").at("g-spare")
 
     /** One chunk of a phone book, sealed as `ContactsSyncPublisher` does. */

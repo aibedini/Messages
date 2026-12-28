@@ -68,12 +68,15 @@ class GrantOpener(
             o.string("keyId"), o.string("deviceId"), o.string("origin"), sequence.toString(),
             o.string("pairingTranscriptHash"), o.string("encryptionPublicKey"),
         )
+        // The sequence rises when the phone changes this tablet's access; the pairing stays the same,
+        // so everything else still has to be the pinned one. The caller rejects one that went back.
         ensure(
-            fields[2] == pinned.webOrigin && sequence == pinned.trustSequence &&
-                fields[4] == pinned.transcriptHash && fields[5] == pinned.encryptionPublicKeyB64,
+            fields[2] == pinned.webOrigin && fields[4] == pinned.transcriptHash &&
+                fields[5] == pinned.encryptionPublicKeyB64,
             "History grant pairing binding mismatch",
         )
-        return unwrap(o, root, "wrappedKey", "history-key", "v3", fields, KeyKind.HISTORY, fields[0], HISTORY_DOMAIN)
+        val result = unwrap(o, root, "wrappedKey", "history-key", "v3", fields, KeyKind.HISTORY, fields[0], HISTORY_DOMAIN)
+        return if (result is GrantResult.Installed) result.copy(trustSequence = sequence) else result
     }
 
     private fun keyring(o: JSONObject, root: PublicKey): GrantResult {

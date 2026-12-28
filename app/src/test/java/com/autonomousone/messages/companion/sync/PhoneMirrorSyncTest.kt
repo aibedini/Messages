@@ -426,11 +426,35 @@ class PhoneMirrorSyncTest {
         val good = phone.tablet.conversationGrant(ByteArray(32)).copy(sequence = 7)
         server.grants += good.copy(ciphertext = "AAAA", sequence = 6, eventId = "bad")
         server.grants += good
-        run()
-        assertNull(meta("keys.grantCursor"))
-        server.grants.removeAt(0)
-        run()
+        assertTrue(run().caughtUp)
+        assertEquals("the bad one does not hold back the rest", "7", meta("keys.grantCursor"))
+        assertEquals(1, db.count("mirror_keys"))
+    }
+
+    @Test fun aBadKeyringGrantStopsNeitherTheCursorNorTheConversationGrants() {
+        server.keyring += phone.historyGrant().copy(ciphertext = "AAAA")
+        server.keyring += phone.accountGrant()
+        server.grants += phone.tablet.conversationGrant(ByteArray(32)).copy(sequence = 7)
+        assertTrue(run().caughtUp)
+        assertTrue(sync.state.value.keysDegraded)
+        assertEquals(2, db.count("mirror_keys"))
+        assertTrue(meta("keys.keyringCursor") != null)
         assertEquals("7", meta("keys.grantCursor"))
+    }
+
+    @Test fun grantsSignedAfterAnAccessChangeAreAcceptedAndOlderOnesRejected() {
+        bootstrapped()
+        server.keyring += phone.historyGrantAt(9, "history-9")
+        assertTrue(run().caughtUp)
+        assertFalse(sync.state.value.keysDegraded)
+        assertEquals("9", meta("keys.trustSequence"))
+        val keys = db.count("mirror_keys")
+
+        server.keyring += phone.historyGrantAt(8, "history-8")
+        assertTrue(run().caughtUp)
+        assertEquals("a replay is not installed", keys, db.count("mirror_keys"))
+        assertEquals("9", meta("keys.trustSequence"))
+        assertFalse(sync.state.value.keysDegraded)
     }
 
     @Test fun aNewGenerationRestartsTheSnapshotButKeepsOutboxKeysAndContacts() {
