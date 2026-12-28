@@ -25,16 +25,27 @@ data class MirrorConversation(
     val lastAt: Long = 0,
     val unreadCount: Int = 0,
     val lastSequence: Long = 0,
-    /** Sequence and enqueue order of the newest conversation event applied. */
+    /** Sequence, enqueue order and sort key of the newest conversation event applied. */
     val metadataSequence: Long = 0,
     val sourceOrder: Long = 0,
+    val metadataSortKey: Long = 0,
+    /** `lastMessageAt` of that summary: its unread count covers every message up to this time. */
+    val summaryLastAt: Long = 0,
+    /** Order of the event [preferredSimRef] came from; a newer summary may not mention it. */
+    val simSourceOrder: Long = 0,
+    val simSequence: Long = 0,
     val readAtMs: Long = 0,
     val tombstone: Boolean = false,
 )
 
 @Entity(
     tableName = "mirror_messages",
-    indices = [Index("conversationId", "dateMs"), Index("clientMessageId"), Index("locked")],
+    indices = [
+        Index("conversationId", "dateMs"),
+        Index("conversationId", "tombstone", "direction", "dateMs", "sequence"),
+        Index("clientMessageId"),
+        Index("locked", "messageId"),
+    ],
 )
 data class MirrorMessage(
     @PrimaryKey val messageId: String,

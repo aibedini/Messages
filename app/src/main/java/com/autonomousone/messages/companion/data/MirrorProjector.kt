@@ -10,7 +10,8 @@ import org.json.JSONObject
  * the server's state tables). Every function returns null when there is nothing to write.
  *
  * Order: the phone's `revision` is a hash for most events, so its enqueue order (`sourceOrder`)
- * decides, as on the server. Only events without one fall back to revision, then sequence.
+ * decides, as on the server. Without one, messages fall back to revision then sequence, and
+ * conversation summaries to sort key then sequence.
  */
 object MirrorProjector {
     val MESSAGE_TYPES = setOf("MESSAGE_CREATED", "MESSAGE_UPDATED", "MESSAGE_STATUS_CHANGED", "MESSAGE_DELETED")
@@ -106,17 +107,40 @@ object MirrorProjector {
         return row.metadataSequence > 0 && event.sourceOrder == 0L && event.sequence <= row.metadataSequence
     }
 
+    /** Whether the summary in [event] replaces the stored one, as the server's state table decides. */
+    private fun supersedes(event: SyncEvent, row: MirrorConversation): Boolean {
+        if (event.sourceOrder > 0) return event.sourceOrder > row.sourceOrder
+        if (row.sourceOrder > 0) return false
+        val key = event.sortKey ?: 0
+        return key > row.metadataSortKey || key == row.metadataSortKey && event.sequence > row.metadataSequence
+    }
+
     /** `CONVERSATION_UPSERTED` / `CONVERSATION_DELETED`; the phone's summary is authoritative. */
     fun applyConversation(event: SyncEvent, payload: JSONObject, current: MirrorConversation?): MirrorConversation? {
         val id = event.aggregateId?.takeIf { it.isNotEmpty() } ?: return null
-        if (current != null && coveredByMetadata(event, current)) return null
-        val base = (current ?: MirrorConversation(id)).copy(
+        val summary = current == null || supersedes(event, current)
+        // The preferred SIM has its own order: an older summary that mentions it still counts when
+        // every newer one stayed silent.
+        val sim = mentionsPreferredSim(payload) && (current == null || newerSim(event, current))
+        if (!summary && !sim) return null
+        var base = current ?: MirrorConversation(id)
+        if (sim) {
+            base = base.copy(
+                preferredSimRef = payload.optJSONObject("preferredSim")?.text("simRef"),
+                simSourceOrder = event.sourceOrder,
+                simSequence = event.sequence,
+            )
+        }
+        if (!summary) return base
+        base = base.copy(
             metadataSequence = event.sequence,
             sourceOrder = event.sourceOrder,
-            lastSequence = maxOf(current?.lastSequence ?: 0, event.sequence),
+            metadataSortKey = event.sortKey ?: 0,
+            lastSequence = maxOf(base.lastSequence, event.sequence),
         )
         if (event.type == "CONVERSATION_DELETED") return base.copy(tombstone = true, preview = "", unreadCount = 0)
-        val lastAt = payload.long("lastMessageAt")?.takeIf { it > 0 } ?: base.lastAt
+        val summaryAt = payload.long("lastMessageAt")?.takeIf { it > 0 }
+        val lastAt = summaryAt ?: base.lastAt
         val unread = payload.long("unreadCount")?.toInt()?.coerceAtLeast(0)
         val source = payload.opt("displayNameSource") as? String
         val address = mergeAddress(base.address, payload.text("address").orEmpty())
@@ -128,28 +152,34 @@ object MirrorProjector {
             address = address,
             contactName = name ?: base.contactName,
             androidThreadId = payload.long("androidThreadId")?.takeIf { it > 0 } ?: base.androidThreadId,
-            preferredSimRef = preferredSim(payload, base.preferredSimRef),
             preview = payload.opt("lastMessagePreview") as? String ?: base.preview,
             lastAt = lastAt,
+            summaryLastAt = summaryAt ?: base.summaryLastAt,
             unreadCount = unread ?: base.unreadCount,
             readAtMs = if (unread == 0) maxOf(base.readAtMs, lastAt) else base.readAtMs,
         )
     }
 
-    /** Absent keeps, explicit null clears, a malformed reference is ignored. */
-    private fun preferredSim(payload: JSONObject, current: String?): String? = when {
-        !payload.has("preferredSim") -> current
-        payload.isNull("preferredSim") -> null
-        else -> payload.optJSONObject("preferredSim")?.text("simRef")?.takeIf(SIM_REF::matches) ?: current
-    }
+    /** Absent says nothing, explicit null clears, a malformed reference is ignored. */
+    private fun mentionsPreferredSim(payload: JSONObject): Boolean = payload.has("preferredSim") &&
+        (payload.isNull("preferredSim") ||
+            payload.optJSONObject("preferredSim")?.text("simRef")?.let(SIM_REF::matches) == true)
+
+    private fun newerSim(event: SyncEvent, row: MirrorConversation): Boolean =
+        if (event.sourceOrder > 0) event.sourceOrder > row.simSourceOrder
+        else row.simSourceOrder == 0L && event.sequence > row.simSequence
 
     fun readAt(event: SyncEvent, payload: JSONObject): Long =
         payload.long("readAtMs")?.takeIf { it > 0 } ?: event.createdAt
 
+    /** True when the change deletes what the conversation shows as its latest message. */
+    fun removesHead(conversation: MirrorConversation?, before: MirrorMessage?, after: MirrorMessage): Boolean =
+        after.tombstone && before != null && !before.tombstone && before.dateMs >= (conversation?.lastAt ?: 0)
+
     /**
      * Folds one message change into its conversation.
      *
-     * @param newest the newest readable message after the change, if any.
+     * @param newest the newest readable message after the change; needed only when [removesHead].
      */
     fun afterMessage(
         event: SyncEvent,
@@ -160,33 +190,36 @@ object MirrorProjector {
     ): MirrorConversation {
         val base = conversation ?: MirrorConversation(after.conversationId)
         val readable = after.direction.isNotEmpty() && !after.tombstone
-        val covered = coveredByMetadata(event, base)
+        val head = readable && after.dateMs >= base.lastAt
         var row = base.copy(lastSequence = maxOf(base.lastSequence, event.sequence))
-        if (readable && after.dateMs >= base.lastAt) {
-            val head = newest ?: after
-            row = row.copy(preview = head.body, lastAt = head.dateMs)
-        } else if (after.tombstone && before != null && !before.tombstone && before.dateMs >= base.lastAt) {
+        if (head) {
+            row = row.copy(preview = after.body, lastAt = after.dateMs)
+        } else if (removesHead(conversation, before, after)) {
             row = row.copy(preview = newest?.body.orEmpty(), lastAt = newest?.dateMs ?: base.lastAt)
         } else if (!after.tombstone && after.direction.isEmpty() && after.dateMs > base.lastAt) {
             row = row.copy(lastAt = after.dateMs)
         }
-        if (readable && (base.address.isEmpty() || newest?.messageId == after.messageId)) {
+        if (readable && (head || base.address.isEmpty())) {
             row = row.copy(
                 address = mergeAddress(base.address, after.address),
                 contactName = after.contactName ?: base.contactName,
             )
         }
-        if (!covered) {
-            val change = countsAsUnread(after, base.readAtMs) - countsAsUnread(before, base.readAtMs)
+        // A deleted conversation stays deleted until the phone sends its summary again.
+        if (!coveredByMetadata(event, base)) {
+            val change = countsAsUnread(after, base) - countsAsUnread(before, base)
             row = row.copy(unreadCount = (base.unreadCount + change).coerceAtLeast(0))
-            if (!after.tombstone) row = row.copy(tombstone = false)
         }
         return row
     }
 
-    private fun countsAsUnread(message: MirrorMessage?, readAtMs: Long): Int =
+    /**
+     * A history backfill queues the summary before its unread messages, so a message no newer than
+     * the summary's latest is already in the summary's count.
+     */
+    private fun countsAsUnread(message: MirrorMessage?, row: MirrorConversation): Int =
         if (message != null && !message.tombstone && message.direction == "in" && !message.read &&
-            message.dateMs > readAtMs
+            message.dateMs > maxOf(row.readAtMs, row.summaryLastAt)
         ) 1 else 0
 
     /**

@@ -4,7 +4,6 @@ import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
-import com.autonomousone.messages.companion.crypto.SyncEvent
 import kotlinx.coroutines.flow.Flow
 
 /** The statements with a predicate are constants so a JVM test can run them on real SQLite. */
@@ -14,7 +13,10 @@ internal const val OBSERVE_CONVERSATIONS_SQL =
 
 /** The newest [limit] messages, oldest first. */
 internal const val OBSERVE_MESSAGES_SQL =
-    "SELECT * FROM (SELECT * FROM mirror_messages WHERE conversationId = :conversationId AND tombstone = 0 " +
+    // The unary plus keeps SQLite on the (conversationId, dateMs) index, so a long thread is not sorted.
+    "SELECT * FROM (SELECT * FROM mirror_messages WHERE conversationId = :conversationId AND +tombstone = 0 " +
+        "AND NOT EXISTS (SELECT 1 FROM mirror_conversations c " +
+        "WHERE c.conversationId = :conversationId AND c.tombstone = 1) " +
         "ORDER BY dateMs DESC, sequence DESC LIMIT :limit) ORDER BY dateMs, sequence"
 
 internal const val SEARCH_SQL =
@@ -26,21 +28,27 @@ internal const val SEARCH_SQL =
 internal const val UNREAD_TOTAL_SQL =
     "SELECT COALESCE(SUM(unreadCount), 0) FROM mirror_conversations WHERE tombstone = 0"
 internal const val MESSAGE_SQL = "SELECT * FROM mirror_messages WHERE messageId = :messageId"
+/** One index seek per direction: locked placeholders (empty direction) are never walked. */
 internal const val NEWEST_MESSAGE_SQL =
-    "SELECT * FROM mirror_messages WHERE conversationId = :conversationId AND tombstone = 0 " +
-        "AND direction != '' ORDER BY dateMs DESC, sequence DESC LIMIT 1"
+    "SELECT * FROM (SELECT * FROM mirror_messages WHERE conversationId = :conversationId AND tombstone = 0 " +
+        "AND direction = 'in' ORDER BY dateMs DESC, sequence DESC LIMIT 1) UNION ALL " +
+        "SELECT * FROM (SELECT * FROM mirror_messages WHERE conversationId = :conversationId AND tombstone = 0 " +
+        "AND direction = 'out' ORDER BY dateMs DESC, sequence DESC LIMIT 1) " +
+        "ORDER BY dateMs DESC, sequence DESC LIMIT 1"
 internal const val COUNT_UNREAD_SQL =
     "SELECT COUNT(*) FROM mirror_messages WHERE conversationId = :conversationId AND dateMs > :after " +
         "AND direction = 'in' AND read = 0 AND tombstone = 0"
 internal const val LOCKED_MESSAGES_SQL =
-    "SELECT rawEvent FROM mirror_messages WHERE locked = 1 ORDER BY sequence LIMIT :limit"
+    "SELECT * FROM mirror_messages WHERE locked = 1 AND messageId > :after ORDER BY messageId LIMIT :limit"
 internal const val CONVERSATION_SQL = "SELECT * FROM mirror_conversations WHERE conversationId = :conversationId"
 internal const val CONTACT_NAME_SQL =
     "SELECT displayName FROM mirror_contacts WHERE normalizedPhone = :normalizedPhone"
 internal const val DELETE_CONTACT_SQL = "DELETE FROM mirror_contacts WHERE normalizedPhone = :normalizedPhone"
 internal const val CLEAR_CONTACTS_SQL = "DELETE FROM mirror_contacts"
 internal const val META_SQL = "SELECT value FROM mirror_meta WHERE `key` = :key"
-internal const val LOCKED_META_SQL = "SELECT value FROM mirror_meta WHERE `key` LIKE 'locked:%' LIMIT :limit"
+/** 'locked;' is the first key after every "locked:" one. */
+internal const val LOCKED_META_SQL =
+    "SELECT * FROM mirror_meta WHERE `key` > :after AND `key` < 'locked;' ORDER BY `key` LIMIT :limit"
 internal const val DELETE_META_SQL = "DELETE FROM mirror_meta WHERE `key` = :key"
 internal const val KEY_SQL = "SELECT * FROM mirror_keys WHERE kind = :kind AND keyId = :keyId"
 
@@ -59,11 +67,12 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows {
     @Query(OBSERVE_MESSAGES_SQL)
     abstract fun observeMessages(conversationId: String, limit: Int): Flow<List<MirrorMessage>>
 
-    fun search(query: String, limit: Int = 100): Flow<List<MirrorConversation>> =
+    /** One-shot: it scans message bodies, so it must not rerun on every write. */
+    suspend fun search(query: String, limit: Int = 100): List<MirrorConversation> =
         searchPattern(likePattern(query.trim()), limit)
 
     @Query(SEARCH_SQL)
-    protected abstract fun searchPattern(pattern: String, limit: Int): Flow<List<MirrorConversation>>
+    protected abstract suspend fun searchPattern(pattern: String, limit: Int): List<MirrorConversation>
 
     @Query(UNREAD_TOTAL_SQL)
     abstract fun observeUnreadTotal(): Flow<Int>
@@ -78,7 +87,8 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows {
     open suspend fun applyPage(events: List<MirrorEvent>, meta: Map<String, String>): List<MirrorMessage> =
         MirrorPage.apply(this, events, meta)
 
-    suspend fun lockedEvents(limit: Int): List<SyncEvent> = MirrorPage.lockedEvents(this, limit)
+    /** Start with a null [after] and pass [LockedPage.next] until it is null. */
+    suspend fun lockedEvents(after: String?, limit: Int): LockedPage = MirrorPage.lockedEvents(this, after, limit)
 
     /** Before a fresh snapshot. Keys, contacts, outbox and other meta stay. */
     @Transaction
@@ -86,11 +96,14 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows {
         deleteMessages()
         deleteConversations()
         deleteLockedMeta()
+        // A new replica may number its events from the start again.
+        deleteMeta(MirrorPage.CONTACTS_SEQUENCE)
     }
 
-    /** Unlink: nothing of the phone stays. */
+    /** Unlink: nothing of the phone stays, including cached key plaintext. */
     @Transaction
-    open suspend fun wipe() {
+    open suspend fun wipe(keys: MirrorKeyStore) {
+        keys.forgetCached()
         deleteMessages()
         deleteConversations()
         clearContacts()
@@ -112,7 +125,7 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows {
     abstract override suspend fun countUnread(conversationId: String, after: Long): Int
 
     @Query(LOCKED_MESSAGES_SQL)
-    abstract override suspend fun lockedMessageEvents(limit: Int): List<String>
+    abstract override suspend fun lockedMessages(after: String, limit: Int): List<MirrorMessage>
 
     @Query(CONVERSATION_SQL)
     abstract override suspend fun conversation(conversationId: String): MirrorConversation?
@@ -125,6 +138,9 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows {
 
     @Query(CONTACT_NAME_SQL)
     abstract override suspend fun contactName(normalizedPhone: String): String?
+
+    @Query("SELECT * FROM mirror_contacts")
+    abstract override suspend fun allContacts(): List<MirrorContact>
 
     @Upsert
     abstract override suspend fun putContact(row: MirrorContact)
@@ -139,7 +155,7 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows {
     abstract override suspend fun meta(key: String): String?
 
     @Query(LOCKED_META_SQL)
-    abstract override suspend fun lockedMeta(limit: Int): List<String>
+    abstract override suspend fun lockedMeta(after: String, limit: Int): List<MirrorMeta>
 
     @Upsert
     abstract override suspend fun putMeta(row: MirrorMeta)
@@ -154,6 +170,9 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows {
 
     @Upsert
     abstract override fun putKey(row: MirrorKey)
+
+    @Query("SELECT * FROM mirror_keys")
+    abstract override fun allKeys(): List<MirrorKey>
 
     // ── outbox ───────────────────────────────────────────────────────────
 

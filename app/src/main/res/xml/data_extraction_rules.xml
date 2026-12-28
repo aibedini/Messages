@@ -6,8 +6,18 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="sms_gateway_prefs.xml"/>
+        <!-- The linked tablet's copy of the phone's messages, and its device identity. -->
+        <exclude domain="database" path="phone_mirror.db"/>
+        <exclude domain="database" path="phone_mirror.db-wal"/>
+        <exclude domain="database" path="phone_mirror.db-shm"/>
+        <exclude domain="sharedpref" path="companion_keys.xml"/>
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="sms_gateway_prefs.xml"/>
+        <!-- The linked tablet's copy of the phone's messages, and its device identity. -->
+        <exclude domain="database" path="phone_mirror.db"/>
+        <exclude domain="database" path="phone_mirror.db-wal"/>
+        <exclude domain="database" path="phone_mirror.db-shm"/>
+        <exclude domain="sharedpref" path="companion_keys.xml"/>
     </device-transfer>
 </data-extraction-rules>

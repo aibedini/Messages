@@ -127,6 +127,16 @@ class MirrorProjectorTest {
         assertNull(blank.contactName)
     }
 
+    @Test fun withoutSourceOrderSummariesFollowSortKeyThenSequence() {
+        fun legacy(sortKey: Long, sequence: Long) =
+            event("CONVERSATION_UPSERTED", order = 0, sequence = sequence, createdAt = sortKey, revision = 999 - sortKey)
+        val current = MirrorProjector.applyConversation(legacy(50, 5), conversation(preview = "a"), null)!!
+        assertNull(MirrorProjector.applyConversation(legacy(40, 9), conversation(preview = "b"), current))
+        assertNull(MirrorProjector.applyConversation(legacy(50, 4), conversation(preview = "b"), current))
+        assertNotNull(MirrorProjector.applyConversation(legacy(50, 6), conversation(preview = "b"), current))
+        assertNotNull(MirrorProjector.applyConversation(legacy(60, 1), conversation(preview = "b"), current))
+    }
+
     @Test fun titlePrefersContactForPhoneNumbersOnly() {
         assertEquals("Book", MirrorProjector.title("+989121234567", "Sara", "Book"))
         assertEquals("Sara", MirrorProjector.title("+989121234567", "Sara", null))

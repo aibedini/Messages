@@ -10,6 +10,8 @@ import com.autonomousone.messages.utils.SecureStore
 interface KeyWrapper {
     fun wrap(raw: ByteArray): String
     fun unwrap(wrapped: String): ByteArray
+    /** Drops any plaintext cached for [wrapped]. */
+    fun forget(wrapped: String)
 }
 
 /** Keystore AES through [SecureStore]. */
@@ -19,11 +21,14 @@ class SecureStoreKeyWrapper : KeyWrapper {
 
     override fun unwrap(wrapped: String): ByteArray =
         MessageCrypto.unb64(checkNotNull(SecureStore.decrypt(wrapped)) { "Key could not be read" })
+
+    override fun forget(wrapped: String) = SecureStore.forget(wrapped)
 }
 
 interface MirrorKeyRows {
     fun keyRow(kind: String, keyId: String): MirrorKey?
     fun putKey(row: MirrorKey)
+    fun allKeys(): List<MirrorKey>
 }
 
 /** The content keys granted to this tablet. Blocking; call off the main thread. */
@@ -37,6 +42,9 @@ class MirrorKeyStore(private val rows: MirrorKeyRows, private val wrapper: KeyWr
             key.raw.fill(0)
         }
     }
+
+    /** For unlink, before the rows are deleted. */
+    fun forgetCached() = rows.allKeys().forEach { wrapper.forget(it.wrappedKey) }
 
     override fun find(kind: KeyKind, keyId: String): ContentKey? =
         rows.keyRow(kind.name, keyId)?.let { ContentKey(kind, keyId, it.scope, wrapper.unwrap(it.wrappedKey)) }

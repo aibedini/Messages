@@ -97,14 +97,108 @@ class MirrorSqlTest {
         assertEquals("one", conv().preview)
     }
 
-    @Test fun conversationDeleteHidesUntilSomethingNewerArrives() {
+    private fun summary(order: Long, lastAt: Long, unread: Int, preview: String = "c") =
+        event("CONVERSATION_UPSERTED", order = order) to conversation(preview = preview, lastAt = lastAt, unread = unread)
+
+    @Test fun aBackfillAfterItsSummaryDoesNotDoubleTheUnreadCount() {
+        apply(summary(10, 300, 3), created("m1", 11, 100), created("m2", 12, 200), created("m3", 13, 300))
+        assertEquals(3, conv().unreadCount)
+        apply(created("m4", 14, 400))
+        assertEquals(4, conv().unreadCount)
+    }
+
+    @Test fun applyingLockedMessagesNeverSearchesForTheHead() {
+        val locked = (1L..20L).map { event("MESSAGE_CREATED", order = it, messageId = "l$it", createdAt = it) to null }
+        apply(*locked.toTypedArray())
+        apply(created("m1", 30, 500), created("m2", 31, 600))
+        apply(event("MESSAGE_STATUS_CHANGED", order = 32) to message("m1", dateMs = 500))
+        assertEquals(0, db.headQueries)
+        apply(event("MESSAGE_DELETED", order = 33) to JSONObject().put("messageId", "m2"))
+        assertEquals(1, db.headQueries)
+        assertEquals(500L, conv().lastAt)
+        val plan = db.ids("EXPLAIN QUERY PLAN $NEWEST_MESSAGE_SQL", "detail", "conversationId" to "c1")
+        val searches = plan.filter { "mirror_messages" in it }
+        assertEquals(plan.toString(), 2, searches.size)
+        assertTrue(plan.toString(), searches.all { "conversationId=? AND tombstone=? AND direction=?" in it })
+    }
+
+    @Test fun lockedEventsArePagedPastTheOnesThatStayLocked() {
+        val locked = (1L..5L).map { event("MESSAGE_CREATED", order = it, messageId = "l$it") to null }
+        val reads = (6L..8L).map { event("THREAD_READ", order = it) to null }
+        apply(*(locked + reads).toTypedArray())
+        val seen = mutableListOf<String>()
+        var after: String? = null
+        var pages = 0
+        do {
+            val page = runBlocking { MirrorPage.lockedEvents(db, after, 2) }
+            seen += page.events.map { it.eventId }
+            after = page.next
+            pages++
+        } while (after != null && pages < 20)
+        assertEquals((locked + reads).map { it.first.eventId }.sorted(), seen.sorted())
+    }
+
+    @Test fun onlyMessagesStillUnreadAtTheEndOfThePageAreReported() {
+        fun arrived(vararg later: Pair<SyncEvent, JSONObject?>): List<String> {
+            val id = "n${later.first().first.sequence}"
+            val first = event("MESSAGE_CREATED", order = 1, conversationId = id) to message(id, dateMs = 100)
+            val rest = later.map { it.first.copy(aggregateId = id) to it.second?.put("messageId", id) }
+            return apply(first, *rest.toTypedArray()).map { it.messageId }
+        }
+        assertTrue(arrived(event("THREAD_READ", order = 2) to JSONObject().put("readAtMs", 100)).isEmpty())
+        assertTrue(arrived(event("MESSAGE_DELETED", order = 3) to JSONObject()).isEmpty())
+        assertTrue(arrived(event("MESSAGE_STATUS_CHANGED", order = 4) to JSONObject().put("read", true)).isEmpty())
+        assertTrue(arrived(event("CONVERSATION_DELETED", order = 5) to JSONObject()).isEmpty())
+        assertTrue(arrived(summary(6, 100, 0)).isEmpty())
+        assertEquals(1, arrived(summary(7, 100, 1)).size)
+    }
+
+    @Test fun aLockedSimChoiceSurvivesLaterSilentSummaries() {
+        val ref = "sim:v1:" + "b".repeat(32)
+        val pinned = event("CONVERSATION_UPSERTED", order = 1)
+        val silent = event("CONVERSATION_UPSERTED", order = 2)
+        apply(pinned to null, silent to null)
+        assertEquals(2, runBlocking { MirrorPage.lockedEvents(db, null, 10) }.events.size)
+        apply(silent to conversation(preview = "latest"))
+        apply(pinned to conversation(preview = "older").put("preferredSim", JSONObject().put("simRef", ref)))
+        assertEquals(ref, conv().preferredSimRef)
+        assertEquals("latest", conv().preview)
+        assertTrue(runBlocking { MirrorPage.lockedEvents(db, null, 10) }.events.isEmpty())
+    }
+
+    @Test fun aRetriedOlderContactSnapshotKeepsNewerChanges() {
+        fun contacts(vararg entries: Pair<String, String>) = JSONObject().put(
+            "contacts",
+            JSONArray(entries.map { JSONObject().put("normalizedPhone", it.first).put("displayName", it.second) }),
+        )
+        val snapshot = event("CONTACTS_SNAPSHOT", order = 1, conversationId = "contacts")
+        val changed = event("CONTACTS_CHANGED", order = 2, conversationId = "contacts")
+        apply(snapshot to null)
+        apply(changed to contacts("1111111" to "New", "2222222" to "Added"))
+        apply(snapshot to contacts("1111111" to "Old", "3333333" to "Kept").put("replaceAll", true).put("chunkIndex", 0))
+        fun name(phone: String) = runBlocking { db.contactName(phone) }
+        assertEquals("New", name("1111111"))
+        assertEquals("Added", name("2222222"))
+        assertEquals("Kept", name("3333333"))
+    }
+
+    @Test fun aDeletedConversationIsLeftOutUntilASummaryReturns() {
         apply(created("m1", 1, 100))
         apply(event("CONVERSATION_DELETED", order = 5) to JSONObject().put("conversationId", "c1"))
         assertTrue(conv().tombstone)
         apply(created("m0", 2, 50))
         assertTrue(conv().tombstone)
-        apply(created("m2", 6, 600))
-        assertEquals(false, conv().tombstone)
+        assertTrue(apply(created("m2", 6, 600)).isEmpty())
+        assertTrue(conv().tombstone)
+        fun list() = db.ids(OBSERVE_CONVERSATIONS_SQL, "conversationId", "limit" to 9)
+        fun thread() = db.ids(OBSERVE_MESSAGES_SQL, "messageId", "conversationId" to "c1", "limit" to 9)
+        fun found() = db.ids(SEARCH_SQL, "conversationId", "pattern" to likePattern("hi"), "limit" to 9)
+        assertEquals(emptyList<String>(), list() + thread() + found())
+        assertEquals(listOf("0"), db.ids(UNREAD_TOTAL_SQL, 1))
+        apply(summary(7, 600, 1))
+        assertEquals(listOf("c1"), list())
+        assertEquals(listOf("m0", "m1", "m2"), thread())
+        assertEquals(listOf("1"), db.ids(UNREAD_TOTAL_SQL, 1))
     }
 
     @Test fun contactNamesRetitleAndAlphanumericSendersStaySeparate() {
@@ -135,12 +229,12 @@ class MirrorSqlTest {
         assertTrue(msg("m1").locked)
         assertEquals(700L, conv().lastAt)
         assertEquals(0, conv().unreadCount)
-        val pending = runBlocking { MirrorPage.lockedEvents(db, 10) }
+        val pending = runBlocking { MirrorPage.lockedEvents(db, null, 10) }.events
         assertEquals(listOf("MESSAGE_CREATED", "THREAD_READ"), pending.map { it.type })
         apply(message to message("m1", body = "open", dateMs = 700), read to JSONObject().put("readAtMs", 10))
         assertEquals("open", conv().preview)
         assertEquals(1, conv().unreadCount)
-        assertTrue(runBlocking { MirrorPage.lockedEvents(db, 10) }.isEmpty())
+        assertTrue(runBlocking { MirrorPage.lockedEvents(db, null, 10) }.events.isEmpty())
     }
 
     @Test fun eventsWithoutAConversationAreSkipped() {
@@ -162,12 +256,16 @@ class MirrorSqlTest {
             val plan = db.ids("EXPLAIN QUERY PLAN $sql", "detail", "limit" to 1, "conversationId" to "c1", "after" to 0)
             assertTrue("$sql -> $plan", plan.any { "USING INDEX" in it || "USING COVERING INDEX" in it })
         }
+        val thread = db.ids("EXPLAIN QUERY PLAN $OBSERVE_MESSAGES_SQL", "detail", "conversationId" to "c1", "limit" to 1)
+        assertTrue(thread.toString(), thread.any { "index_mirror_messages_conversationId_dateMs" in it })
     }
 
     @Test fun keysAreStoredWrappedAndUnwrappedByTheWrapper() {
+        val forgotten = mutableListOf<String>()
         val store = MirrorKeyStore(db, object : KeyWrapper {
             override fun wrap(raw: ByteArray) = raw.reversedArray().joinToString(",")
             override fun unwrap(wrapped: String) = wrapped.split(",").map { it.toByte() }.toByteArray().reversedArray()
+            override fun forget(wrapped: String) { forgotten += wrapped }
         })
         val raw = ByteArray(32) { it.toByte() }
         store.install(ContentKey(KeyKind.ACCOUNT, "k1", "READ_MESSAGES", raw.copyOf()))
@@ -175,12 +273,16 @@ class MirrorSqlTest {
         assertArrayEquals(raw, found.raw)
         assertEquals("READ_MESSAGES", found.scope)
         assertNull(store.find(KeyKind.HISTORY, "k1"))
-        assertTrue(raw.joinToString(",") != db.ids("SELECT wrappedKey FROM mirror_keys", "wrappedKey").single())
+        val stored = db.ids("SELECT wrappedKey FROM mirror_keys", "wrappedKey")
+        assertTrue(raw.joinToString(",") != stored.single())
+        store.forgetCached()
+        assertEquals(stored, forgotten)
     }
 }
 
 private class SqliteMirror : MirrorRows, MirrorKeyRows {
     val connection: Connection = DriverManager.getConnection("jdbc:sqlite::memory:")
+    var headQueries = 0
 
     init {
         val schema = File("schemas/com.autonomousone.messages.companion.data.PhoneMirrorDatabase/1.json")
@@ -246,7 +348,8 @@ private class SqliteMirror : MirrorRows, MirrorKeyRows {
         getString("conversationId"), getString("title"), getString("address"), getString("contactName"),
         getObject("androidThreadId")?.let { (it as Number).toLong() }, getString("preferredSimRef"),
         getString("preview"), getLong("lastAt"), getInt("unreadCount"), getLong("lastSequence"),
-        getLong("metadataSequence"), getLong("sourceOrder"), getLong("readAtMs"), getBoolean("tombstone"),
+        getLong("metadataSequence"), getLong("sourceOrder"), getLong("metadataSortKey"), getLong("summaryLastAt"),
+        getLong("simSourceOrder"), getLong("simSequence"), getLong("readAtMs"), getBoolean("tombstone"),
     )
 
     override suspend fun message(messageId: String) =
@@ -262,14 +365,16 @@ private class SqliteMirror : MirrorRows, MirrorKeyRows {
         )
     }
 
-    override suspend fun newestMessage(conversationId: String) =
-        query(NEWEST_MESSAGE_SQL, "conversationId" to conversationId) { it.message() }.firstOrNull()
+    override suspend fun newestMessage(conversationId: String): MirrorMessage? {
+        headQueries++
+        return query(NEWEST_MESSAGE_SQL, "conversationId" to conversationId) { it.message() }.firstOrNull()
+    }
 
     override suspend fun countUnread(conversationId: String, after: Long) =
         query(COUNT_UNREAD_SQL, "conversationId" to conversationId, "after" to after) { it.getInt(1) }.single()
 
-    override suspend fun lockedMessageEvents(limit: Int) =
-        query(LOCKED_MESSAGES_SQL, "limit" to limit) { it.getString(1) }
+    override suspend fun lockedMessages(after: String, limit: Int) =
+        query(LOCKED_MESSAGES_SQL, "after" to after, "limit" to limit) { it.message() }
 
     override suspend fun conversation(conversationId: String) =
         query(CONVERSATION_SQL, "conversationId" to conversationId) { it.conversation() }.firstOrNull()
@@ -282,12 +387,17 @@ private class SqliteMirror : MirrorRows, MirrorKeyRows {
             "contactName" to contactName, "androidThreadId" to androidThreadId,
             "preferredSimRef" to preferredSimRef, "preview" to preview, "lastAt" to lastAt,
             "unreadCount" to unreadCount, "lastSequence" to lastSequence, "metadataSequence" to metadataSequence,
-            "sourceOrder" to sourceOrder, "readAtMs" to readAtMs, "tombstone" to tombstone,
+            "sourceOrder" to sourceOrder, "metadataSortKey" to metadataSortKey, "summaryLastAt" to summaryLastAt,
+            "simSourceOrder" to simSourceOrder, "simSequence" to simSequence, "readAtMs" to readAtMs,
+            "tombstone" to tombstone,
         )
     }
 
     override suspend fun contactName(normalizedPhone: String) =
         query(CONTACT_NAME_SQL, "normalizedPhone" to normalizedPhone) { it.getString(1) }.firstOrNull()
+
+    override suspend fun allContacts() =
+        query("SELECT * FROM mirror_contacts") { MirrorContact(it.getString("normalizedPhone"), it.getString("displayName")) }
 
     override suspend fun putContact(row: MirrorContact) =
         put("mirror_contacts", "normalizedPhone" to row.normalizedPhone, "displayName" to row.displayName)
@@ -298,13 +408,18 @@ private class SqliteMirror : MirrorRows, MirrorKeyRows {
     override suspend fun clearContacts() = update(CLEAR_CONTACTS_SQL)
 
     override suspend fun meta(key: String) = query(META_SQL, "key" to key) { it.getString(1) }.firstOrNull()
-    override suspend fun lockedMeta(limit: Int) = query(LOCKED_META_SQL, "limit" to limit) { it.getString(1) }
+    override suspend fun lockedMeta(after: String, limit: Int) =
+        query(LOCKED_META_SQL, "after" to after, "limit" to limit) { MirrorMeta(it.getString("key"), it.getString("value")) }
     override suspend fun putMeta(row: MirrorMeta) = put("mirror_meta", "key" to row.key, "value" to row.value)
     override suspend fun deleteMeta(key: String) = update(DELETE_META_SQL, "key" to key)
 
-    override fun keyRow(kind: String, keyId: String) = query(KEY_SQL, "kind" to kind, "keyId" to keyId) {
-        MirrorKey(it.getString("kind"), it.getString("keyId"), it.getString("scope"), it.getString("wrappedKey"))
-    }.firstOrNull()
+    private fun ResultSet.key() =
+        MirrorKey(getString("kind"), getString("keyId"), getString("scope"), getString("wrappedKey"))
+
+    override fun keyRow(kind: String, keyId: String) =
+        query(KEY_SQL, "kind" to kind, "keyId" to keyId) { it.key() }.firstOrNull()
+
+    override fun allKeys() = query("SELECT * FROM mirror_keys") { it.key() }
 
     override fun putKey(row: MirrorKey) =
         put("mirror_keys", "kind" to row.kind, "keyId" to row.keyId, "scope" to row.scope, "wrappedKey" to row.wrappedKey)

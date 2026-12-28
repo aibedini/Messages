@@ -8,4 +8,9 @@
 <full-backup-content>
     <!-- Never back up gateway credentials (API key / backend token). -->
     <exclude domain="sharedpref" path="sms_gateway_prefs.xml"/>
+    <!-- The linked tablet's copy of the phone's messages, and its device identity. -->
+    <exclude domain="database" path="phone_mirror.db"/>
+    <exclude domain="database" path="phone_mirror.db-wal"/>
+    <exclude domain="database" path="phone_mirror.db-shm"/>
+    <exclude domain="sharedpref" path="companion_keys.xml"/>
 </full-backup-content>
