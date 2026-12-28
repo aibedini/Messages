@@ -146,8 +146,11 @@ class SmsSender(
          * client would silently send on the wrong line while claiming to have been authorised.
          */
         oneShotOverride: Boolean = false,
+        /** A gateway or web request, not this device's user: see [SmsCallHoldPolicy.mayRelease]. */
+        fromGateway: Boolean = false,
     ): SendOutcome {
         val sentId = persistToSent(phone, text)
+        if (fromGateway) SmsCallHoldStore(context).markFromGateway(sentId)
         // Bind carrier callbacks to the durable GMweb task before the radio can
         // answer. Only request identity is stored; never the SMS body/number.
         if (gatewayRequestId != null && !GatewayDeliveryReports.remember(context, sentId, gatewayRequestId)) {
@@ -227,6 +230,7 @@ class SmsSender(
          * preference is never modified by an override.
          */
         oneShotOverride: Boolean = false,
+        fromGateway: Boolean = false,
     ): SendOutcome {
         requireOffMainThread()
         return directSend(
@@ -241,7 +245,8 @@ class SmsSender(
             // The conversation is what makes the sticky SIM enforceable on this device.
             threadId = threadId,
             assertedSimRef = assertedSimRef,
-            oneShotOverride = oneShotOverride
+            oneShotOverride = oneShotOverride,
+            fromGateway = fromGateway
         )
     }
 
@@ -424,7 +429,8 @@ class SmsSender(
                 showToast = showToast,
                 originCommandId = plan.commandId,
                 clientMessageId = clientMessageId,
-                threadId = threadId
+                threadId = threadId,
+                fromGateway = true
             )
             val handedOff = outcome !is SendOutcome.Rejected
             repo.finishCommandFrom(
@@ -560,7 +566,8 @@ class SmsSender(
          * honoured for an immediate send and silently ignored for a delayed one — the same message
          * behaving differently depending on a delay toggle.
          */
-        threadId: Long = 0L
+        threadId: Long = 0L,
+        fromGateway: Boolean = false
     ): Long? =
         when (
             val outcome = sendWithOutcome(
@@ -569,7 +576,8 @@ class SmsSender(
                 subscriptionIdOverride = subscriptionIdOverride,
                 clientMessageId = clientMessageId,
                 gatewayRequestId = gatewayRequestId,
-                threadId = threadId
+                threadId = threadId,
+                fromGateway = fromGateway
             )
         ) {
             is SendOutcome.Accepted -> outcome.rowId

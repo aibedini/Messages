@@ -149,7 +149,8 @@ private const val MAX_HEADERS_BYTES = 32 * 1024  // header block cap
                         record.text,
                         subscriptionIdOverride = record.subscriptionId,
                         clientMessageId = record.correlationId,
-                        gatewayRequestId = record.gatewayRequestId
+                        gatewayRequestId = record.gatewayRequestId,
+                        fromGateway = true
                     ) != null
                 },
                 GmwebTaskValidator.from(GatewayPreferences(context), NetworkMonitor.get(context))
@@ -465,7 +466,9 @@ private const val MAX_HEADERS_BYTES = 32 * 1024  // header block cap
                         // nothing to identify a retry by. The response says so rather than letting a
                         // caller assume a retry is safe: a guessed key would have to come from the
                         // phone and message, which would suppress a legitimately repeated message.
-                        when (val outcome = smsSender.sendWithOutcome(phone, message, subscriptionId, smsc)) {
+                        when (val outcome = smsSender.sendWithOutcome(
+                            phone, message, subscriptionId, smsc, fromGateway = true,
+                        )) {
                             is com.autonomousone.messages.sms.SmsSender.SendOutcome.Accepted -> {
                                 // mission §43's sanctioned form for a recipient in a log: `***1234`.
                                 onRequestLog?.invoke("📩 POST /api/v1/sms/send accepted -> ***${phone.takeLast(4)}")

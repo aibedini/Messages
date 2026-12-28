@@ -77,6 +77,12 @@ object SmsCallHoldPolicy {
     fun sendingLine(explicitSubscriptionId: Int?, callSubscriptionId: Int?): Int? =
         explicitSubscriptionId ?: callSubscriptionId
 
+    /**
+     * Whether a waiting message may still be sent. A linked tablet serves no gateway, so a gateway
+     * request held since before the link must not leave it. The user's own sends always may.
+     */
+    fun mayRelease(fromGateway: Boolean, linkedTablet: Boolean): Boolean = !(fromGateway && linkedTablet)
+
     private val CALL_CODES = setOf(SmsSendFailure.BlockedDueToCall.code)
 
     /** Refusals a call (or the CS-fallback transition around it) produces; all are pre-acceptance. */
@@ -277,6 +283,13 @@ class SmsCallHoldStore(context: Context) {
         prefs.edit().putLong(DISPATCHED + rowId, now).putLong(STAMP + rowId, now).commit()
     }
 
+    @Synchronized fun markFromGateway(rowId: Long, now: Long = System.currentTimeMillis()) {
+        prune(now)
+        prefs.edit().putBoolean(GATEWAY + rowId, true).putLong(STAMP + rowId, now).commit()
+    }
+
+    fun isFromGateway(rowId: Long): Boolean = prefs.getBoolean(GATEWAY + rowId, false)
+
     fun lastDispatchAt(rowId: Long): Long = prefs.getLong(DISPATCHED + rowId, 0L)
 
     /** Bookkeeping keys of finished sends are dropped once they can no longer matter. */
@@ -294,7 +307,7 @@ class SmsCallHoldStore(context: Context) {
                 edit.remove(key)
                 if (key.startsWith(STAMP)) {
                     val row = key.removePrefix(STAMP)
-                    edit.remove(RETRIES + row).remove(DISPATCHED + row)
+                    edit.remove(RETRIES + row).remove(DISPATCHED + row).remove(GATEWAY + row)
                 }
             }
         }
@@ -307,6 +320,7 @@ class SmsCallHoldStore(context: Context) {
         const val RETRIES = "retries_"
         const val DISPATCHED = "dispatched_"
         const val STAMP = "stamp_"
+        const val GATEWAY = "gateway_"
     }
 }
 

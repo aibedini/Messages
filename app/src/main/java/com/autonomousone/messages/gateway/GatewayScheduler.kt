@@ -378,7 +378,8 @@ object GatewayScheduler {
                 return Result.retry()
             }
 
-            val sentId = SmsSender(applicationContext).sendForResult(phone, message)
+            val sentId = SmsSender(applicationContext)
+                .sendForResult(phone, message, null, null, fromGateway = true)
             return if (sentId != null) {
                 GatewayScheduler.update(
                     applicationContext,
