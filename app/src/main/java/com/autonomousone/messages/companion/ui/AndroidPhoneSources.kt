@@ -12,6 +12,7 @@ import com.autonomousone.messages.companion.send.PhoneLines
 import com.autonomousone.messages.companion.send.PhoneLinesState
 import com.autonomousone.messages.companion.sync.PhoneLinkCoordinator
 import com.autonomousone.messages.companion.sync.PhoneMirrorSync
+import com.autonomousone.messages.companion.sync.SnapshotBootstrap
 import com.autonomousone.messages.messaging.SimDiscoveryResult
 import com.autonomousone.messages.messaging.SimManager
 import com.autonomousone.messages.navigation.ExternalComposeResolver
@@ -19,13 +20,14 @@ import com.autonomousone.messages.navigation.ExternalComposeTarget
 import com.autonomousone.messages.navigation.Screen
 import com.autonomousone.messages.onboarding.DeviceSms
 import com.autonomousone.messages.repository.DraftRepository
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 
 /** What this tablet last heard of the phone's lines, then news while collected. */
 private fun phoneLines(context: Context): Flow<PhoneLinesState> = flow {
@@ -47,6 +49,8 @@ class AndroidPhoneListSource(context: Context) : PhoneListSource {
     override suspend fun refresh() {
         PhoneLinkCoordinator.get(app).run("foreground")
     }
+
+    override suspend fun hasSnapshot() = dao.meta(SnapshotBootstrap.COMPLETE) != null
 }
 
 class AndroidPhoneThreadSource(context: Context, private val conversationId: String) : PhoneThreadSource {
@@ -60,10 +64,10 @@ class AndroidPhoneThreadSource(context: Context, private val conversationId: Str
     override val sync = PhoneMirrorSync.get(app).state
 
     override var draft: String
-        get() = drafts[conversationId].orEmpty()
-        set(value) {
-            if (value.isEmpty()) drafts.remove(conversationId) else drafts[conversationId] = value
-        }
+        get() = PhoneDrafts.get(conversationId)
+        set(value) = PhoneDrafts.set(conversationId, value)
+
+    override val durable: CoroutineScope get() = scope
 
     override suspend fun canSend(): Boolean = withContext(Dispatchers.IO) {
         "SEND_MESSAGES" in CompanionState.get(app).capabilities
@@ -97,7 +101,9 @@ class AndroidPhoneThreadSource(context: Context, private val conversationId: Str
 
     override suspend fun handOff(address: String, text: String): String {
         val target = ExternalComposeResolver(app).resolve(address, text)
-        val existing = target as? ExternalComposeTarget.ExistingConversation
+        // Only a thread with this very number: a shared ending is not the same contact.
+        val existing = (target as? ExternalComposeTarget.ExistingConversation)
+            ?.takeIf { samePerson(address, it.displayName) }
         val threadId = existing?.threadId ?: 0L
         val store = DraftRepository.get(app)
         val key = DraftRepository.keyFor(threadId, address)
@@ -113,6 +119,6 @@ class AndroidPhoneThreadSource(context: Context, private val conversationId: Str
     }
 
     private companion object {
-        val drafts = ConcurrentHashMap<String, String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     }
 }

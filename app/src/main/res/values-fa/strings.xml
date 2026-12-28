@@ -859,7 +859,7 @@
     <string name="link_code_description">کد پیوند: %1$s</string>
     <string name="link_expires_in">کد تا %1$s دیگر معتبر است</string>
     <string name="link_step_open">در گوشی، برنامهٔ پیام‌ها را باز کنید و به «Settings» بروید.</string>
-    <string name="link_step_linked_devices">گزینهٔ «Linked devices» و سپس «+ Link new device» را بزنید.</string>
+    <string name="link_step_linked_devices">گزینهٔ «\u2066Linked devices\u2069» و سپس «\u2066+ Link new device\u2069» را بزنید.</string>
     <string name="link_step_scan">این کد را اسکن کنید و در گوشی تأیید کنید.</string>
     <string name="link_blocked_gateway">دروازهٔ پیامک روشن است. هر دستگاه یا دروازه است یا تبلت پیوندشده، نه هر دو.</string>
     <string name="link_gateway_stops">با خاموش کردن آن، این دستگاه دیگر پیامک‌های خودش را به سرور نمی‌فرستد. اجازهٔ دروازه و تنظیمات سرور باقی می‌ماند.</string>
@@ -896,14 +896,14 @@
     <string name="phone_search_hint">جست‌وجو در پیام‌های گوشی…</string>
     <string name="phone_unknown_sender">فرستندهٔ ناشناس</string>
     <string name="phone_unread">خوانده‌نشده</string>
-    <string name="phone_locked">این پیام هنوز در این تبلت خواندنی نیست</string>
-    <string name="phone_locked_many">%1$d پیام هنوز در این تبلت خواندنی نیست</string>
+    <string name="phone_locked">این پیام در این تبلت خواندنی نیست. شاید گوشی اجازهٔ دیدنش را نداده باشد.</string>
+    <string name="phone_locked_many">%1$d پیام در این تبلت خواندنی نیست. شاید گوشی اجازهٔ دیدنشان را نداده باشد.</string>
     <string name="phone_empty_title">پیامی از گوشی نیست</string>
     <string name="phone_empty_body">پیام‌هایی که گوشی اجازهٔ دیدنشان را به این تبلت داده است، اینجا می‌آیند.</string>
     <string name="phone_first_sync">در حال گرفتن پیام‌های گوشی…</string>
-    <string name="phone_first_sync_rows">تا اینجا %1$d مورد</string>
+    <string name="phone_first_sync_rows">تا اینجا %1$s مورد</string>
     <string name="phone_update_required">برای دریافت پیام‌های گوشی، برنامه را به‌روز کنید.</string>
-    <string name="phone_storage_error">پیام‌های گوشی در این تبلت ذخیره یا خوانده نمی‌شوند. پیوند را قطع کنید و دوباره پیوند دهید.</string>
+    <string name="phone_storage_error">پیام‌های گوشی در این تبلت ذخیره یا خوانده نمی‌شوند. دوباره امتحان کنید. اگر درست نشد، دوباره پیوند دهید؛ در این صورت پیام‌های ارسال‌نشده پاک می‌شوند.</string>
     <string name="phone_link_again">پیوند دوباره</string>
     <string name="phone_tablet_offline">این تبلت آفلاین است.</string>
     <string name="phone_server_trouble">سرور درست پاسخ نمی‌دهد. دوباره تلاش می‌شود.</string>
@@ -918,7 +918,6 @@
     <string name="phone_line_tablet">این تبلت</string>
     <string name="phone_line_picker_cd">ارسال از: %1$s</string>
     <string name="phone_line_pinned">گوشی برای این گفت‌وگو سیم‌کارت دیگری تعیین کرده است.</string>
-    <string name="phone_line_outdated">فهرست سیم‌کارت‌های گوشی به‌روز نیست.</string>
     <string name="phone_line_tablet_no_sms">این تبلت سیم‌کارتی برای پیامک ندارد.</string>
     <string name="phone_line_tablet_not_allowed">اجازهٔ پیامک در این تبلت داده نشده است.</string>
     <string name="phone_reply_hint">پیامک از گوشی…</string>
@@ -942,7 +941,7 @@
     <string name="phone_reject_empty">اول متن پیام را بنویسید.</string>
     <string name="phone_reject_no_recipient">این گفت‌وگو شماره‌ای برای پاسخ ندارد.</string>
     <string name="phone_reject_not_replyable">این فرستنده نام است، نه شماره؛ نمی‌توان به آن پاسخ داد.</string>
-    <string name="phone_reject_not_allowed">گوشی اجازهٔ ارسال به این تبلت نداده است.</string>
+    <string name="phone_reject_not_allowed">گوشی به این تبلت اجازهٔ ارسال نداده است.</string>
     <string name="phone_reject_sim_unavailable">آن سیم‌کارت در گوشی در دسترس نیست.</string>
     <string name="phone_reject_no_sim">گوشی سیم‌کارت فعالی ندارد.</string>
     <string name="phone_reject_thread">گوشی هنوز اطلاعات کافی از این گفت‌وگو نفرستاده است.</string>
@@ -954,4 +953,15 @@
     <string name="phone_notif_channel_desc">پیام‌های تازهٔ گوشی</string>
     <string name="phone_notif_from_phone">از گوشی</string>
     <string name="phone_notif_hidden_title">پیام تازه</string>
+    <string name="phone_locked_short">هنوز خواندنی نیست</string>
+    <string name="phone_line_sim_unknown">گوشی · سیم‌کارت هنوز معلوم نیست</string>
+    <string name="phone_first_sync_paused">متوقف شده است. با برقراری دوبارهٔ ارتباط ادامه پیدا می‌کند.</string>
+    <string name="phone_thread_missing">این گفتگو الان در این تبلت نیست. ممکن است با دریافت دوبارهٔ پیام‌ها برگردد.</string>
+    <string name="phone_thread_empty">هنوز پیامی در این گفتگو نیست.</string>
+    <string name="phone_thread_deleted">این گفتگو در گوشی حذف شده است.</string>
+    <string name="phone_action_failed">انجام نشد. دوباره امتحان کنید.</string>
+    <string name="phone_keys_degraded">شاید بعضی پیام‌ها فعلاً قفل بمانند. دوباره تلاش می‌شود.</string>
+    <string name="date_today">امروز</string>
+    <string name="date_yesterday">دیروز</string>
+    <string name="date_comma">،</string>
 </resources>

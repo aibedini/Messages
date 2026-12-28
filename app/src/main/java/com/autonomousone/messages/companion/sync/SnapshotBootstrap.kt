@@ -127,7 +127,7 @@ internal class SnapshotBootstrap(
         private const val KEY_REFRESH_PAGES = 5
         private const val TOKEN = "snapshot.token"
         private const val CURSOR = "snapshot.cursor"
-        private const val COMPLETE = "snapshot.complete"
+        internal const val COMPLETE = "snapshot.complete"
         private const val TRUE = "true"
 
         const val GENERATION = "sync.generation"

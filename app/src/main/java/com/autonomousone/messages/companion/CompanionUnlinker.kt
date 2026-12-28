@@ -1,6 +1,7 @@
 package com.autonomousone.messages.companion
 
 import android.content.Context
+import com.autonomousone.messages.companion.ui.PhoneDrafts
 import com.autonomousone.messages.companion.crypto.AndroidCompanionKeys
 import com.autonomousone.messages.companion.crypto.CompanionKeys
 import com.autonomousone.messages.companion.data.PhoneMirrorDatabase
@@ -56,6 +57,7 @@ class CompanionUnlinker(
         if (notifyServer) endServerSession()
         barrier.exclusive {
             wipeMirror()
+            PhoneDrafts.clear()
             keys.wipe()
             state.clear()
         }

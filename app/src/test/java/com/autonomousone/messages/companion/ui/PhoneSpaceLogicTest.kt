@@ -14,6 +14,7 @@ import com.autonomousone.messages.companion.send.SendRejection
 import com.autonomousone.messages.companion.send.SimDiscovery
 import com.autonomousone.messages.companion.sync.SyncError
 import com.autonomousone.messages.companion.sync.SyncUiState
+import com.autonomousone.messages.navigation.AppLaunchTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -200,7 +201,7 @@ class PhoneSpaceLogicTest {
     @Test
     fun aPinnedSimThatIsGoneIsShownAsGone() {
         val options = lineOptions(lines(sim("a")), "z", TabletSms.NOT_ALLOWED)
-        assertEquals(LineTarget.PhoneSim("z", null), selectedLine(options, "z", null))
+        assertEquals(LineTarget.PhoneSim("z", null, gone = true), selectedLine(options, "z", null))
         assertEquals(
             listOf(LineDisabled.PINNED_OTHER, LineDisabled.UNAVAILABLE, LineDisabled.TABLET_NOT_ALLOWED),
             options.map { it.disabled },
@@ -208,9 +209,75 @@ class PhoneSpaceLogicTest {
     }
 
     @Test
-    fun anOldSimListCannotBeNamed() {
+    fun anOldSimListCanStillBeNamedBecauseThePhoneChecksIt() {
         val options = lineOptions(lines(sim("a"), freshness = Freshness.OLD), null, TabletSms.READY)
-        assertEquals(listOf(null, LineDisabled.OUTDATED, null), options.map { it.disabled })
+        assertEquals(listOf(null, null, null), options.map { it.disabled })
+    }
+
+    @Test
+    fun aLineShownWithASimNameIsSentWithThatSim() {
+        val options = lineOptions(lines(sim("a")), null, TabletSms.READY)
+        assertEquals(LineChoice.Sim("a"), selectedLine(options, null, null).choice())
+        val nameless = sim("a").copy(simRef = null)
+        val unnamed = lineOptions(lines(nameless), null, TabletSms.READY)
+        assertEquals(LineTarget.PhoneDefault(null), selectedLine(unnamed, null, null))
+        assertEquals(LineChoice.Default, selectedLine(unnamed, null, null).choice())
+    }
+
+    @Test
+    fun aSimThatIsNotListedIsGoneOnlyWhenTheListIsCurrent() {
+        fun named(state: PhoneLinesState, pinned: String?, picked: String?) =
+            lineOptions(state, pinned, TabletSms.READY, picked)
+                .single { (it.target as? LineTarget.PhoneSim)?.simRef == "z" }
+        val current = named(lines(sim("a")), "z", null)
+        assertEquals(LineDisabled.UNAVAILABLE, current.disabled)
+        assertTrue((current.target as LineTarget.PhoneSim).gone)
+        for (state in listOf(
+            lines(sim("a"), freshness = Freshness.STALE),
+            lines(freshness = Freshness.NEVER_REPORTED),
+            lines(freshness = Freshness.FRESH).copy(discovery = SimDiscovery.UNAVAILABLE),
+        )) {
+            for (option in listOf(named(state, "z", null), named(state, null, "z"))) {
+                assertNull(option.disabled)
+                assertFalse((option.target as LineTarget.PhoneSim).gone)
+            }
+        }
+    }
+
+    @Test
+    fun aNumberIsIsolatedButANameIsNot() {
+        assertEquals("\u2066+98 912 000 0002\u2069", isolateNumber("+98 912 000 0002"))
+        assertEquals("BankExample", isolateNumber("BankExample"))
+        assertEquals("مریم", isolateNumber("مریم"))
+    }
+
+    @Test
+    fun aHandOffNeedsTheSameNumberNotJustTheSameEnding() {
+        assertTrue(samePerson("+989120000002", "09120000002"))
+        assertTrue(samePerson("09120000002", "09120000002"))
+        assertFalse(samePerson("09120000002", "09350000002"))
+    }
+
+    @Test
+    fun aSimNamedAfterItsSlotIsNotNamedTwice() {
+        assertTrue(isSlotName("SIM 1", 0))
+        assertTrue(isSlotName("sim2", 1))
+        assertFalse(isSlotName("SIM 1", 1))
+        assertFalse(isSlotName("Work", 0))
+    }
+
+    @Test
+    fun lockedKeysAreSaidWhenNothingElseIs() {
+        val degraded = SyncUiState(keysDegraded = true)
+        assertEquals(PhoneBanner.KeysDegraded, bannerOf(degraded, lines()))
+        assertEquals(PhoneBanner.UpdateRequired, bannerOf(degraded.copy(error = SyncError.UPDATE_REQUIRED), lines()))
+    }
+
+    @Test
+    fun aTabletTargetSelectsTheTabletTab() {
+        assertEquals(Space.TABLET, spaceFor(AppLaunchTarget.Conversation(1, "0912", "a")))
+        assertEquals(Space.PHONE, spaceFor(AppLaunchTarget.PhoneConversation("c")))
+        assertNull(spaceFor(AppLaunchTarget.PhoneLinkScreen))
     }
 
     @Test
@@ -238,6 +305,7 @@ class PhoneSpaceLogicTest {
         assertEquals(SendRejection.NO_RECIPIENT, block(c = conversation.copy(address = "")))
         assertEquals(SendRejection.THREAD_UNAVAILABLE, block(c = conversation.copy(androidThreadId = null)))
         assertEquals(SendRejection.SIM_UNAVAILABLE, block(target = LineTarget.PhoneSim("z", null)))
+        assertNull(block(state = lines(sim("a"), freshness = Freshness.OLD), target = LineTarget.PhoneSim("z", null)))
         assertEquals(SendRejection.PHONE_NEVER_SEEN, block(state = lines(sim("a"), presence = Presence.NEVER_SEEN)))
     }
 

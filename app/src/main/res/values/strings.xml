@@ -903,14 +903,14 @@
     <string name="phone_search_hint">Search phone messages…</string>
     <string name="phone_unknown_sender">Unknown sender</string>
     <string name="phone_unread">Unread</string>
-    <string name="phone_locked">Message not readable on this tablet yet</string>
-    <string name="phone_locked_many">%1$d messages not readable on this tablet yet</string>
+    <string name="phone_locked">Not readable on this tablet. Your phone may not have allowed these messages.</string>
+    <string name="phone_locked_many">%1$d messages not readable on this tablet. Your phone may not have allowed them.</string>
     <string name="phone_empty_title">No messages from your phone</string>
     <string name="phone_empty_body">Messages your phone lets this tablet see appear here.</string>
     <string name="phone_first_sync">Getting your phone\'s messages…</string>
-    <string name="phone_first_sync_rows">%1$d items so far</string>
+    <string name="phone_first_sync_rows">%1$s items so far</string>
     <string name="phone_update_required">Update the app to keep receiving your phone\'s messages.</string>
-    <string name="phone_storage_error">Your phone\'s messages cannot be saved or read on this tablet. Unlink it and link again.</string>
+    <string name="phone_storage_error">Your phone\'s messages cannot be saved or read on this tablet. Try again. If that does not help, link again; messages not yet sent are deleted then.</string>
     <string name="phone_link_again">Link again</string>
     <string name="phone_tablet_offline">This tablet is offline.</string>
     <string name="phone_server_trouble">The server is not answering properly. This will be tried again.</string>
@@ -925,7 +925,6 @@
     <string name="phone_line_tablet">This tablet</string>
     <string name="phone_line_picker_cd">Send from: %1$s</string>
     <string name="phone_line_pinned">Your phone uses another SIM for this conversation.</string>
-    <string name="phone_line_outdated">The list of your phone\'s SIMs is out of date.</string>
     <string name="phone_line_tablet_no_sms">This tablet has no SIM for SMS.</string>
     <string name="phone_line_tablet_not_allowed">SMS permission is not granted on this tablet.</string>
     <string name="phone_reply_hint">SMS from your phone…</string>
@@ -961,4 +960,15 @@
     <string name="phone_notif_channel_desc">New messages from your phone</string>
     <string name="phone_notif_from_phone">From your phone</string>
     <string name="phone_notif_hidden_title">New message</string>
+    <string name="phone_locked_short">Not readable here yet</string>
+    <string name="phone_line_sim_unknown">Phone · SIM not known yet</string>
+    <string name="phone_first_sync_paused">Paused. It goes on when this tablet can reach your phone\'s messages again.</string>
+    <string name="phone_thread_missing">This conversation is not on this tablet right now. It can come back when the messages are copied again.</string>
+    <string name="phone_thread_empty">No messages in this conversation yet.</string>
+    <string name="phone_thread_deleted">This conversation was deleted on your phone.</string>
+    <string name="phone_action_failed">That did not work. Try again.</string>
+    <string name="phone_keys_degraded">Some messages may stay locked for now. This will be tried again.</string>
+    <string name="date_today">Today</string>
+    <string name="date_yesterday">Yesterday</string>
+    <string name="date_comma">,</string>
 </resources>

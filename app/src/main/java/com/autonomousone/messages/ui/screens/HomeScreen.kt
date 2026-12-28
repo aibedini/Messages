@@ -38,6 +38,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -120,7 +121,12 @@ fun HomeScreen(
         onDispose { clockContext.unregisterReceiver(receiver) }
     }
 
-    var search by remember { mutableStateOf("") }
+    // Kept while the other space is shown; without a link there are no spaces and nothing changes.
+    var search by if (spaceTabs != null) {
+        rememberSaveable { mutableStateOf("") }
+    } else {
+        remember { mutableStateOf("") }
+    }
     val selectedFilter = viewModel.selectedFilter
     val selectedCategory = viewModel.selectedCategory
 

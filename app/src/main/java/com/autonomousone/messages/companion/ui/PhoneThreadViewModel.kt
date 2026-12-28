@@ -13,6 +13,9 @@ import com.autonomousone.messages.companion.send.PhoneLinesState
 import com.autonomousone.messages.companion.send.SendAdmission
 import com.autonomousone.messages.companion.send.SendRejection
 import com.autonomousone.messages.companion.sync.SyncUiState
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +23,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -34,6 +39,9 @@ interface PhoneThreadSource {
 
     /** Unsent text, kept in memory only: the tablet's draft store is its own space. */
     var draft: String
+
+    /** Outlives the screen: what the user asked for is finished after they have left the thread. */
+    val durable: CoroutineScope
 
     /** Whether the phone granted this tablet sending. */
     suspend fun canSend(): Boolean
@@ -53,8 +61,13 @@ interface PhoneThreadSource {
 
 data class PhoneThreadState(
     val loaded: Boolean = false,
-    /** The conversation was deleted or the link ended: leave the thread. */
+    /** The conversation was deleted on the phone: leave the thread. */
     val gone: Boolean = false,
+    /** Not in the mirror right now, as while it is copied again: the thread stays open. */
+    val missing: Boolean = false,
+    /** Messages read from the mirror, locked ones included: [items] folds a run of those into one. */
+    val loadedCount: Int = 0,
+    val hasMore: Boolean = false,
     val title: String = "",
     val unread: Int = 0,
     val items: List<ThreadItem> = emptyList(),
@@ -67,10 +80,17 @@ data class PhoneThreadState(
     val banner: PhoneBanner? = null,
     val askHandOff: Boolean = false,
     val askResend: String? = null,
+    /** A retry or a delete was refused. */
+    val failed: Boolean = false,
+    /** The row of the last message sent from here, so that the view can show it. */
+    val sentId: String? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class PhoneThreadViewModel(private val source: PhoneThreadSource) : ViewModel() {
+class PhoneThreadViewModel(
+    private val source: PhoneThreadSource,
+    private val compute: CoroutineDispatcher = Dispatchers.Default,
+) : ViewModel() {
 
     var draft by mutableStateOf(source.draft)
         private set
@@ -87,32 +107,41 @@ class PhoneThreadViewModel(private val source: PhoneThreadSource) : ViewModel() 
         val rejection: SendRejection? = null,
         val askHandOff: Boolean = false,
         val askResend: String? = null,
+        val failed: Boolean = false,
+        val sentId: String? = null,
     )
+
+    private class History(val items: List<ThreadItem>, val count: Int, val limit: Int)
 
     private val choices = MutableStateFlow(Choices())
     private val limit = MutableStateFlow(PAGE)
-    private var loadedCount = 0
+    private var loaded = History(emptyList(), 0, PAGE)
     private var address = ""
 
-    private val history = combine(limit.flatMapLatest { source.messages(it) }, source.outbox()) { messages, outbox ->
-        loadedCount = messages.size
-        threadItems(messages, outbox)
-    }
+    private val history = combine(
+        limit.flatMapLatest { size -> source.messages(size).map { size to it } },
+        source.outbox(),
+    ) { (size, messages), outbox -> History(threadItems(messages, outbox), messages.size, size) }
+        .flowOn(compute)
 
     val state: StateFlow<PhoneThreadState> = combine(
         source.conversation(), history, source.lines, source.sync, choices,
-    ) { conversation, items, lines, sync, choice ->
-        if (conversation == null || conversation.tombstone) {
-            return@combine PhoneThreadState(loaded = true, gone = true)
+    ) { conversation, history, lines, sync, choice ->
+        loaded = history
+        if (conversation == null) {
+            return@combine PhoneThreadState(loaded = true, missing = true, banner = bannerOf(sync, lines))
         }
+        if (conversation.tombstone) return@combine PhoneThreadState(loaded = true, gone = true)
         address = conversation.address
-        val options = lineOptions(lines, conversation.preferredSimRef, choice.tablet)
+        val options = lineOptions(lines, conversation.preferredSimRef, choice.tablet, choice.pickedSim)
         val selected = selectedLine(options, conversation.preferredSimRef, choice.pickedSim)
         PhoneThreadState(
             loaded = true,
             title = conversation.title.ifBlank { conversation.address },
             unread = conversation.unreadCount,
-            items = items,
+            items = history.items,
+            loadedCount = history.count,
+            hasMore = history.count >= history.limit,
             replyable = isReplyableAddress(conversation.address),
             options = options,
             selected = selected,
@@ -122,17 +151,19 @@ class PhoneThreadViewModel(private val source: PhoneThreadSource) : ViewModel() 
             banner = bannerOf(sync, lines),
             askHandOff = choice.askHandOff,
             askResend = choice.askResend,
+            failed = choice.failed,
+            sentId = choice.sentId,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), PhoneThreadState())
 
     fun onDraftChange(text: String) {
         draft = text
         source.draft = text
-        choices.update { it.copy(rejection = null) }
+        choices.update { it.copy(rejection = null, failed = false) }
     }
 
     fun loadOlder() {
-        if (loadedCount >= limit.value) limit.value += PAGE
+        if (loaded.limit == limit.value && loaded.count >= limit.value) limit.value += PAGE
     }
 
     /** Resume and pull: what the phone granted may have changed, and so may the messages. */
@@ -146,7 +177,7 @@ class PhoneThreadViewModel(private val source: PhoneThreadSource) : ViewModel() 
     }
 
     fun markRead() {
-        viewModelScope.launch { source.markRead() }
+        source.durable.launch { source.markRead() }
     }
 
     fun pick(target: LineTarget) {
@@ -162,8 +193,9 @@ class PhoneThreadViewModel(private val source: PhoneThreadSource) : ViewModel() 
     fun confirmHandOff() {
         if (!choices.value.askHandOff) return
         choices.update { it.copy(askHandOff = false) }
-        viewModelScope.launch {
-            openRoute = source.handOff(address, draft)
+        val handed = draft
+        source.durable.launch {
+            openRoute = source.handOff(address, handed)
             onDraftChange("")
         }
     }
@@ -177,14 +209,16 @@ class PhoneThreadViewModel(private val source: PhoneThreadSource) : ViewModel() 
         val current = state.value
         val text = draft
         if (choices.value.sending || text.isBlank() || !current.replyable || current.block != null) return
-        choices.update { it.copy(sending = true, rejection = null) }
-        viewModelScope.launch {
+        choices.update { it.copy(sending = true, rejection = null, failed = false) }
+        source.durable.launch {
             var rejection: SendRejection? = SendRejection.STORAGE
             try {
                 when (val result = source.send(text, current.selected.choice())) {
                     is SendAdmission.Queued -> {
                         rejection = null
-                        if (draft == text) onDraftChange("")
+                        choices.update { it.copy(sentId = result.clientMessageId) }
+                        // The stored draft too: the screen that typed it may be gone.
+                        if (source.draft == text) onDraftChange("")
                     }
                     is SendAdmission.Rejected -> rejection = result.reason
                 }
@@ -198,7 +232,7 @@ class PhoneThreadViewModel(private val source: PhoneThreadSource) : ViewModel() 
         if (needsConfirmation) {
             choices.update { it.copy(askResend = clientMessageId) }
         } else {
-            viewModelScope.launch { source.retry(clientMessageId, false) }
+            act { source.retry(clientMessageId, false) }
         }
     }
 
@@ -207,11 +241,16 @@ class PhoneThreadViewModel(private val source: PhoneThreadSource) : ViewModel() 
     fun confirmResend() {
         val id = choices.value.askResend ?: return
         choices.update { it.copy(askResend = null) }
-        viewModelScope.launch { source.retry(id, true) }
+        act { source.retry(id, true) }
     }
 
-    fun delete(clientMessageId: String) {
-        viewModelScope.launch { source.discard(clientMessageId) }
+    fun delete(clientMessageId: String) = act { source.discard(clientMessageId) }
+
+    private fun act(action: suspend () -> Boolean) {
+        choices.update { it.copy(failed = false) }
+        source.durable.launch {
+            if (!action()) choices.update { it.copy(failed = true) }
+        }
     }
 
     companion object {

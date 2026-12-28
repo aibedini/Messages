@@ -23,6 +23,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -200,7 +201,7 @@ private fun Blocked(state: LinkUiState.Blocked, viewModel: LinkToPhoneViewModel,
                 }
             }
             // The primary is unlinked on the linked devices screen, not on the gateway's.
-            OutlinedButton(
+            FilledTonalButton(
                 onClick = { onOpen(if (gatewayOn) Screen.Gateway.route else Screen.LinkedDevices.route) },
                 enabled = !state.turningOff,
                 modifier = Modifier.fillMaxWidth(),
@@ -242,7 +243,7 @@ private fun PairingCode(state: LinkUiState.Code, viewModel: LinkToPhoneViewModel
                 StepRow(step = index + 1, text = stringResource(step), number = "%d".format(index + 1))
             }
     }
-    OutlinedButton(onClick = viewModel::start, modifier = Modifier.fillMaxWidth()) {
+    FilledTonalButton(onClick = viewModel::start, modifier = Modifier.fillMaxWidth()) {
         Text(stringResource(R.string.link_new_code))
     }
     Cancel(viewModel)

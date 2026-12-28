@@ -1,5 +1,6 @@
 package com.autonomousone.messages.companion.ui
 
+import androidx.lifecycle.viewModelScope
 import com.autonomousone.messages.companion.data.MirrorConversation
 import com.autonomousone.messages.companion.data.MirrorMessage
 import com.autonomousone.messages.companion.data.MirrorOutbox
@@ -13,6 +14,8 @@ import com.autonomousone.messages.companion.send.SendRejection
 import com.autonomousone.messages.companion.send.SimDiscovery
 import com.autonomousone.messages.companion.sync.SyncUiState
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +30,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -54,6 +58,8 @@ private class FakeList : PhoneListSource {
     override suspend fun refresh() {
         refreshes++
     }
+    var snapshot = true
+    override suspend fun hasSnapshot() = snapshot
 }
 
 private class FakeThread : PhoneThreadSource {
@@ -66,9 +72,14 @@ private class FakeThread : PhoneThreadSource {
     var tablet = TabletSms.READY
     var granted = true
     override fun conversation() = row
+    var locked = false
     override fun messages(limit: Int) = MutableStateFlow(
-        List(limit) { MirrorMessage("m$it", "c", "in", "b", it.toLong()) },
+        List(limit) { MirrorMessage("m$it", "c", if (locked) "" else "in", "b", it.toLong()) },
     ).also { limits += limit }
+    override val durable: CoroutineScope get() = CoroutineScope(Dispatchers.Main)
+    val queued = mutableListOf<String>()
+    var reads = 0
+    var accepts = true
     override fun outbox() = MutableStateFlow(emptyList<MirrorOutbox>())
     override val lines = MutableStateFlow(ONLINE)
     override val sync = MutableStateFlow(SyncUiState())
@@ -77,12 +88,14 @@ private class FakeThread : PhoneThreadSource {
     override suspend fun tabletSms() = tablet
     override suspend fun send(body: String, line: LineChoice): SendAdmission {
         sent += body to line
-        return answer.await()
+        return answer.await().also { if (it is SendAdmission.Queued) queued += body }
     }
     override suspend fun retry(clientMessageId: String, confirmed: Boolean) =
-        true.also { retried += clientMessageId to confirmed }
-    override suspend fun discard(clientMessageId: String) = true
-    override suspend fun markRead() = Unit
+        accepts.also { retried += clientMessageId to confirmed }
+    override suspend fun discard(clientMessageId: String) = accepts
+    override suspend fun markRead() {
+        reads++
+    }
     override suspend fun refresh() = Unit
     override suspend fun handOff(address: String, text: String) =
         "conversation/0".also { handed += listOf(address, text) }
@@ -101,7 +114,7 @@ class PhoneViewModelsTest {
         runCurrent()
     }
 
-    private fun TestScope.thread(source: FakeThread) = PhoneThreadViewModel(source).also { model ->
+    private fun TestScope.thread(source: FakeThread) = PhoneThreadViewModel(source, dispatcher).also { model ->
         backgroundScope.launch { model.state.collect {} }
         model.refresh()
         runCurrent()
@@ -170,6 +183,78 @@ class PhoneViewModelsTest {
         runCurrent()
         assertEquals("hi", model.draft)
         assertEquals(SendRejection.STORAGE, model.state.value.rejection)
+    }
+
+    @Test
+    fun leavingTheThreadWhileSavingLosesNothingAndSendsOnce() = runTest(dispatcher) {
+        val source = FakeThread().apply { answer = CompletableDeferred() }
+        val model = thread(source)
+        model.onDraftChange("hi")
+        model.send()
+        runCurrent()
+        model.markRead()
+        model.viewModelScope.cancel()
+        source.answer.complete(SendAdmission.Queued("1"))
+        runCurrent()
+        assertEquals(listOf("hi"), source.queued)
+        assertEquals("", source.draft)
+        assertEquals(1, source.reads)
+    }
+
+    @Test
+    fun olderMessagesLoadBehindALongLockedRun() = runTest(dispatcher) {
+        val source = FakeThread().apply { locked = true }
+        val model = thread(source)
+        assertEquals(1, model.state.value.items.count { it is ThreadItem.Locked })
+        assertEquals(50, model.state.value.loadedCount)
+        assertTrue(model.state.value.hasMore)
+        model.loadOlder()
+        runCurrent()
+        assertEquals("the view asks again on this change", 100, model.state.value.loadedCount)
+        assertEquals(listOf(50, 100), source.limits)
+    }
+
+    @Test
+    fun aConversationThatIsMissingForNowStaysOpenButADeletedOneCloses() = runTest(dispatcher) {
+        val source = FakeThread()
+        val model = thread(source)
+        source.row.value = null
+        runCurrent()
+        assertTrue(model.state.value.missing)
+        assertFalse(model.state.value.gone)
+        source.row.value = conversation("c").copy(tombstone = true)
+        runCurrent()
+        assertTrue(model.state.value.gone)
+    }
+
+    @Test
+    fun aRefusedRetryOrDeleteIsSaid() = runTest(dispatcher) {
+        val source = FakeThread().apply { accepts = false }
+        val model = thread(source)
+        model.delete("1")
+        runCurrent()
+        assertTrue(model.state.value.failed)
+        model.onDraftChange("x")
+        runCurrent()
+        assertFalse(model.state.value.failed)
+        model.retry("1", needsConfirmation = false)
+        runCurrent()
+        assertTrue(model.state.value.failed)
+    }
+
+    @Test
+    fun aMirrorThatNeverSyncedReadsAsItsFirstCopyPausedUntilASyncRuns() = runTest(dispatcher) {
+        val source = FakeList().apply { snapshot = false }
+        val model = list(source)
+        assertTrue(model.state.value.firstSync)
+        assertFalse(model.state.value.firstSyncRunning)
+        source.sync.value = SyncUiState(syncing = true, firstSync = true)
+        runCurrent()
+        assertTrue(model.state.value.firstSyncRunning)
+        source.snapshot = true
+        source.sync.value = SyncUiState()
+        runCurrent()
+        assertFalse("a finished snapshot is not a first copy", model.state.value.firstSync)
     }
 
     @Test

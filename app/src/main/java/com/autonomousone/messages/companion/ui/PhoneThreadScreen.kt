@@ -3,6 +3,7 @@ package com.autonomousone.messages.companion.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,6 +97,7 @@ data class PhoneThreadActions(
     val onCancelHandOff: () -> Unit = {},
     val onConfirmResend: () -> Unit = {},
     val onCancelResend: () -> Unit = {},
+    val onRefresh: () -> Unit = {},
 )
 
 /** One conversation of the phone. */
@@ -120,8 +122,15 @@ fun PhoneThreadScreen(navController: NavController, conversationId: String) {
         if (state.loaded) viewModel.markRead()
         onPauseOrDispose {}
     }
+    // A thread that closes by itself says why.
+    val context = LocalContext.current
+    val deleted = stringResource(R.string.phone_thread_deleted)
+    val unlinked = stringResource(R.string.phone_reject_not_linked)
     LaunchedEffect(state.gone, linked) {
-        if (state.gone || !linked) navController.popBackStack(Screen.PhoneThread.route, inclusive = true)
+        if (state.gone || !linked) {
+            Toast.makeText(context, if (linked) deleted else unlinked, Toast.LENGTH_LONG).show()
+            navController.popBackStack(Screen.PhoneThread.route, inclusive = true)
+        }
     }
     LaunchedEffect(viewModel.openRoute) {
         val route = viewModel.openRoute ?: return@LaunchedEffect
@@ -146,6 +155,7 @@ fun PhoneThreadScreen(navController: NavController, conversationId: String) {
             onCancelHandOff = viewModel::cancelHandOff,
             onConfirmResend = viewModel::confirmResend,
             onCancelResend = viewModel::cancelResend,
+            onRefresh = viewModel::refresh,
         ),
     )
 }
@@ -161,7 +171,12 @@ fun PhoneThreadContent(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { ThreadTitle(state.title.ifBlank { stringResource(R.string.phone_unknown_sender) }) },
+                title = {
+                    // Nothing is claimed about the sender before the conversation is read.
+                    val known = state.loaded && !state.missing && !state.gone
+                    val unknown = stringResource(R.string.phone_unknown_sender)
+                    ThreadTitle(if (known) isolateNumber(state.title.ifBlank { unknown }) else "")
+                },
                 navigationIcon = {
                     IconButton(onClick = actions.onBack) {
                         Icon(
@@ -182,9 +197,16 @@ fun PhoneThreadContent(
             contentAlignment = Alignment.TopCenter,
         ) {
             Column(Modifier.widthIn(max = PHONE_CONTENT_MAX_WIDTH).fillMaxSize()) {
-                state.banner?.let { PhoneBannerCard(it, actions.onLinkAgain) }
-                History(state.items, listState, actions, Modifier.weight(1f))
-                if (state.loaded && !state.gone) ReplyArea(state, draft, actions)
+                state.banner?.let { PhoneBannerCard(it, actions.onLinkAgain, actions.onRefresh) }
+                when {
+                    !state.loaded -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                    state.missing -> ThreadNotice(R.string.phone_thread_missing, Modifier.weight(1f))
+                    state.items.isEmpty() -> ThreadNotice(R.string.phone_thread_empty, Modifier.weight(1f))
+                    else -> History(state, listState, actions, Modifier.weight(1f))
+                }
+                if (state.loaded && !state.gone && !state.missing) ReplyArea(state, draft, actions)
             }
         }
     }
@@ -232,12 +254,25 @@ private fun ThreadTitle(title: String) {
 }
 
 @Composable
+private fun ThreadNotice(text: Int, modifier: Modifier) {
+    Box(modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+        Text(
+            stringResource(text),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
 private fun History(
-    items: List<ThreadItem>,
+    state: PhoneThreadState,
     listState: LazyListState,
     actions: PhoneThreadActions,
     modifier: Modifier,
 ) {
+    val items = state.items
     val scope = rememberCoroutineScope()
     val nearOldest by remember(listState, items.size) {
         derivedStateOf {
@@ -245,13 +280,17 @@ private fun History(
                 (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= items.size - LOAD_AHEAD
         }
     }
-    LaunchedEffect(nearOldest, items.size) { if (nearOldest) actions.onLoadOlder() }
+    // Keyed on what was read, not on what is shown: a page of locked messages adds no item.
+    LaunchedEffect(nearOldest, state.loadedCount) { if (nearOldest && state.hasMore) actions.onLoadOlder() }
     // Follow new messages only for a reader at the newest one; anyone reading back stays put.
     val newest = items.firstOrNull()?.key
     val wasAtBottom = remember(newest) {
         Snapshot.withoutReadObservation { listState.firstVisibleItemIndex == 0 }
     }
     LaunchedEffect(newest) { if (wasAtBottom) listState.scrollToItem(0) }
+    // One's own message is shown even to a reader who was further back.
+    val ownArrived = state.sentId != null && (items.firstOrNull() as? ThreadItem.Bubble)?.rowId == state.sentId
+    LaunchedEffect(ownArrived) { if (ownArrived) listState.scrollToItem(0) }
     val showJump by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 2 } }
 
     Box(modifier.fillMaxWidth()) {
@@ -379,14 +418,28 @@ private fun noteText(note: StatusNote): Int = when (note) {
 }
 
 private fun copy(context: Context, text: String) {
+    Toast.makeText(context, context.getString(R.string.conv_number_copied), Toast.LENGTH_SHORT).show()
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     clipboard.setPrimaryClip(ClipData.newPlainText("number", text))
 }
 
 @Composable
 private fun ReplyArea(state: PhoneThreadState, draft: String, actions: PhoneThreadActions) {
-    val reason = if (!state.replyable) SendRejection.NOT_REPLYABLE else state.rejection ?: state.block
+    // A sender that takes no reply gets the explanation instead of a composer: nothing is wrong.
+    if (!state.replyable) {
+        ThreadNotice(rejectionText(state.block ?: SendRejection.NOT_REPLYABLE), Modifier)
+        return
+    }
+    val reason = state.rejection ?: state.block
     Column(Modifier.fillMaxWidth()) {
+        if (state.failed) {
+            Text(
+                stringResource(R.string.phone_action_failed),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+            )
+        }
         reason?.let {
             Text(
                 stringResource(rejectionText(it)),
@@ -395,13 +448,12 @@ private fun ReplyArea(state: PhoneThreadState, draft: String, actions: PhoneThre
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
             )
         }
-        // A sender that is a name takes no reply on any line, so there is no line to choose.
-        if (state.replyable) LinePicker(state.options, state.selected, actions.onPick)
+        LinePicker(state.options, state.selected, actions.onPick)
         PhoneComposer(
             draft = draft,
             onDraftChange = actions.onDraftChange,
-            enabled = state.replyable,
-            canSend = state.replyable && state.block == null && !state.sending && draft.isNotBlank(),
+            enabled = true,
+            canSend = state.block == null && !state.sending && draft.isNotBlank(),
             sending = state.sending,
             onSend = actions.onSend,
         )
@@ -471,7 +523,6 @@ private fun rejectionText(reason: SendRejection): Int = when (reason) {
     SendRejection.SEND_NOT_ALLOWED -> R.string.phone_reject_not_allowed
     SendRejection.PINNED_TO_OTHER_SIM -> R.string.phone_line_pinned
     SendRejection.SIM_UNAVAILABLE -> R.string.phone_reject_sim_unavailable
-    SendRejection.SIM_INFO_OUTDATED -> R.string.phone_line_outdated
     SendRejection.NO_ACTIVE_SIM -> R.string.phone_reject_no_sim
     SendRejection.THREAD_UNAVAILABLE -> R.string.phone_reject_thread
     SendRejection.PHONE_NEVER_SEEN -> R.string.phone_never_seen

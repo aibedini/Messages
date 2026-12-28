@@ -35,6 +35,7 @@ import com.autonomousone.messages.companion.CompanionState
 import com.autonomousone.messages.companion.data.PhoneMirrorDatabase
 import com.autonomousone.messages.companion.notify.phoneTargetAllowed
 import com.autonomousone.messages.companion.ui.PhoneSpaceStore
+import com.autonomousone.messages.companion.ui.spaceFor
 import com.autonomousone.messages.companion.ui.Space
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -68,6 +69,7 @@ fun AppNavigation(
                     route == Screen.PhoneThread.route
             }
 
+            PhoneSpaceStore.get(context).select(Space.TABLET)
             when (val target = externalComposeResolver.resolve(share.phone, share.text)) {
                 is ExternalComposeTarget.ExistingConversation -> {
                     // popUpTo(Home) replaces any currently open chat instead
@@ -130,6 +132,11 @@ fun AppNavigation(
             if (ofTheLink) route != null && route != "splash"
             else route == Screen.Home.route || route?.startsWith("conversation/") == true ||
                 route?.startsWith("evechat") == true || route == Screen.PhoneThread.route
+        }
+
+        // Back from the thread lands on the tab it belongs to.
+        if (target !is AppLaunchTarget.PhoneConversation) {
+            spaceFor(target)?.let { PhoneSpaceStore.get(context).select(it) }
         }
 
         if (target is AppLaunchTarget.PhoneConversation && isMirrored(context, target.conversationId)) {

@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +27,8 @@ import com.autonomousone.messages.companion.CompanionState
 import com.autonomousone.messages.companion.LinkStatus
 import com.autonomousone.messages.companion.data.PhoneMirrorDatabase
 import com.autonomousone.messages.data.MessagesDatabase
+
+import java.text.NumberFormat
 
 /** Linked, and not on the way out: only then is there a phone space. */
 @Composable
@@ -67,10 +70,19 @@ fun MessagesSpaceHost(
     val tabletUnread by tabletFlow.collectAsStateWithLifecycle(initialValue = 0)
     val phoneUnread = rememberPhoneUnread()
     val tabs: @Composable () -> Unit = { SpaceTabRow(space, tabletUnread, phoneUnread, store::select) }
-    when (space) {
-        Space.TABLET -> tabletHome(tabs)
-        Space.PHONE -> PhoneSpaceScreen(navController = navController, tabs = tabs)
+    SpaceContent(space) {
+        when (space) {
+            Space.TABLET -> tabletHome(tabs)
+            Space.PHONE -> PhoneSpaceScreen(navController = navController, tabs = tabs)
+        }
     }
+}
+
+/** Each space keeps its scroll position and typed search while the other one is shown. */
+@Composable
+fun SpaceContent(space: Space, content: @Composable () -> Unit) {
+    val holder = rememberSaveableStateHolder()
+    holder.SaveableStateProvider(space.name, content)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -89,6 +101,8 @@ fun SpaceTabRow(selected: Space, tabletUnread: Int, phoneUnread: Int, onSelect: 
             Tab(
                 selected = space == selected,
                 onClick = { onSelect(space) },
+                selectedContentColor = MaterialTheme.colorScheme.primary,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 text = {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -96,10 +110,18 @@ fun SpaceTabRow(selected: Space, tabletUnread: Int, phoneUnread: Int, onSelect: 
                         modifier = Modifier.clearAndSetSemantics { contentDescription = description },
                     ) {
                         Text(label)
-                        if (unread > 0) Badge { Text(if (unread > 99) "99+" else unread.toString()) }
+                        if (unread > 0) Badge { Text(badgeText(unread)) }
                     }
                 },
             )
         }
     }
 }
+
+/** The reader's own digits, and "99+" keeps its order in right-to-left text. */
+private fun badgeText(unread: Int): String {
+    val count = NumberFormat.getIntegerInstance().format(minOf(unread, MAX_BADGE))
+    return if (unread > MAX_BADGE) "\u2066$count+\u2069" else count
+}
+
+private const val MAX_BADGE = 99

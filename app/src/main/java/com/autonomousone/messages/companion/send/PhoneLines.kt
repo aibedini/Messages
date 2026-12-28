@@ -65,7 +65,6 @@ enum class SendRejection {
     /** The conversation is pinned to a different SIM than the one chosen. */
     PINNED_TO_OTHER_SIM,
     SIM_UNAVAILABLE,
-    SIM_INFO_OUTDATED,
     NO_ACTIVE_SIM,
     /** Without the phone's thread id the phone would ignore the SIM rules. */
     THREAD_UNAVAILABLE,
@@ -82,6 +81,12 @@ object LineRouting {
         data class Blocked(val reason: SendRejection) : Route
     }
 
+    /** Current news from the phone that does not list this SIM among its usable ones. */
+    fun knownInactive(state: PhoneLinesState, simRef: String): Boolean =
+        state.freshness == Freshness.FRESH &&
+            (state.discovery == SimDiscovery.OK || state.discovery == SimDiscovery.NO_ACTIVE_SIM) &&
+            state.lines.none { it.simRef == simRef }
+
     fun route(state: PhoneLinesState, preferredSimRef: String?, choice: LineChoice): Route {
         val chosen = (choice as? LineChoice.Sim)?.simRef
         val pinned = preferredSimRef?.takeIf { it.isNotBlank() }
@@ -93,12 +98,10 @@ object LineRouting {
             val none = state.freshness == Freshness.FRESH && state.discovery == SimDiscovery.NO_ACTIVE_SIM
             return if (none) Route.Blocked(SendRejection.NO_ACTIVE_SIM) else Route.Send(null, state.defaultLine)
         }
+        // A named SIM is never replaced by another one. With old news or a phone that is away it
+        // waits under that name: the phone checks it before sending and refuses if it is gone.
         val line = state.lines.firstOrNull { it.simRef == wanted }
-        // A named SIM is never replaced by another one.
-        if (line == null && state.discovery != SimDiscovery.NOT_REPORTED) {
-            return Route.Blocked(SendRejection.SIM_UNAVAILABLE)
-        }
-        if (line == null || state.freshness != Freshness.FRESH) return Route.Blocked(SendRejection.SIM_INFO_OUTDATED)
+        if (line == null && knownInactive(state, wanted)) return Route.Blocked(SendRejection.SIM_UNAVAILABLE)
         return Route.Send(wanted, line)
     }
 }

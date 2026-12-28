@@ -1,5 +1,7 @@
 package com.autonomousone.messages.companion.ui
 
+import com.autonomousone.messages.navigation.AppLaunchTarget
+import com.autonomousone.messages.repository.ContactRepository
 import com.autonomousone.messages.companion.data.MirrorConversation
 import com.autonomousone.messages.companion.data.MirrorMessage
 import com.autonomousone.messages.companion.data.MirrorOutbox
@@ -39,6 +41,7 @@ sealed interface PhoneBanner {
     data object UpdateRequired : PhoneBanner
     /** The mirror or its keys cannot be used; only linking again helps. */
     data object LinkAgain : PhoneBanner
+    data object KeysDegraded : PhoneBanner
     data class TabletOffline(val phoneSeenAt: Long?, val updatedAt: Long?) : PhoneBanner
     data object ServerTrouble : PhoneBanner
     data class PhoneOffline(val seenAt: Long?) : PhoneBanner
@@ -53,7 +56,8 @@ fun bannerOf(sync: SyncUiState, lines: PhoneLinesState): PhoneBanner? = when (sy
     null -> when (lines.presence) {
         Presence.OFFLINE -> PhoneBanner.PhoneOffline(lines.lastSeenAt)
         Presence.NEVER_SEEN -> PhoneBanner.PhoneNeverSeen
-        else -> null
+        // Below the states that explain more: the phone being away is the likelier reason.
+        else -> PhoneBanner.KeysDegraded.takeIf { sync.keysDegraded }
     }
 }
 
@@ -215,31 +219,38 @@ sealed interface LineTarget {
     /** [line] only when it is certain which SIM the phone will use. */
     data class PhoneDefault(val line: PhoneLine?) : LineTarget
     /** [line] null: the named SIM is not among the phone's lines. */
-    data class PhoneSim(val simRef: String, val line: PhoneLine?) : LineTarget
+    data class PhoneSim(val simRef: String, val line: PhoneLine?, val gone: Boolean = false) : LineTarget
     data object Tablet : LineTarget
 }
 
-enum class LineDisabled { PINNED_OTHER, OUTDATED, UNAVAILABLE, TABLET_NO_SMS, TABLET_NOT_ALLOWED }
+enum class LineDisabled { PINNED_OTHER, UNAVAILABLE, TABLET_NO_SMS, TABLET_NOT_ALLOWED }
 
 data class LineOption(val target: LineTarget, val disabled: LineDisabled? = null)
 
-fun lineOptions(lines: PhoneLinesState, pinnedSimRef: String?, tablet: TabletSms): List<LineOption> {
+fun lineOptions(
+    lines: PhoneLinesState,
+    pinnedSimRef: String?,
+    tablet: TabletSms,
+    pickedSimRef: String? = null,
+): List<LineOption> {
     val pinned = pinnedSimRef?.takeIf { it.isNotBlank() }
     val fresh = lines.freshness == Freshness.FRESH
     val options = ArrayList<LineOption>()
     // A pinned conversation has no "default": the phone uses the pinned SIM.
-    if (pinned == null) options += LineOption(LineTarget.PhoneDefault(lines.lines.singleOrNull()?.takeIf { fresh }))
+    // A line is named only when it can be named to the phone too: what is shown is what is sent.
+    if (pinned == null) {
+        val single = lines.lines.singleOrNull()?.takeIf { fresh && it.simRef != null }
+        options += LineOption(LineTarget.PhoneDefault(single))
+    }
     for (line in lines.lines) {
         val ref = line.simRef ?: continue
-        val disabled = when {
-            pinned != null && ref != pinned -> LineDisabled.PINNED_OTHER
-            !fresh -> LineDisabled.OUTDATED
-            else -> null
-        }
+        val disabled = LineDisabled.PINNED_OTHER.takeIf { pinned != null && ref != pinned }
         options += LineOption(LineTarget.PhoneSim(ref, line), disabled)
     }
-    if (pinned != null && lines.lines.none { it.simRef == pinned }) {
-        options += LineOption(LineTarget.PhoneSim(pinned, null), LineDisabled.UNAVAILABLE)
+    val named = pinned ?: pickedSimRef
+    if (named != null && lines.lines.none { it.simRef == named }) {
+        val gone = LineRouting.knownInactive(lines, named)
+        options += LineOption(LineTarget.PhoneSim(named, null, gone), LineDisabled.UNAVAILABLE.takeIf { gone })
     }
     options += LineOption(
         LineTarget.Tablet,
@@ -262,8 +273,14 @@ fun selectedLine(options: List<LineOption>, pinnedSimRef: String?, pickedSimRef:
 }
 
 /** The argument of `PhoneLineSender.send` for a phone line; the tablet's line is not sent there. */
-fun LineTarget.choice(): LineChoice =
-    if (this is LineTarget.PhoneSim) LineChoice.Sim(simRef) else LineChoice.Default
+fun LineTarget.choice(): LineChoice {
+    val named = when (this) {
+        is LineTarget.PhoneSim -> simRef
+        is LineTarget.PhoneDefault -> line?.simRef
+        LineTarget.Tablet -> null
+    }
+    return named?.let { LineChoice.Sim(it) } ?: LineChoice.Default
+}
 
 /** Why the phone line cannot send right now, by the rules the sender applies. */
 fun phoneBlock(
@@ -281,7 +298,33 @@ fun phoneBlock(
     return SendRejection.PHONE_NEVER_SEEN.takeIf { lines.presence == Presence.NEVER_SEEN }
 }
 
+/** "SIM 1" as a name for the first slot, however it is spaced. */
+fun isSlotName(name: String, slotIndex: Int): Boolean =
+    name.replace(" ", "").equals("SIM${slotIndex + 1}", ignoreCase = true)
+
 // ── hand-off ────────────────────────────────────────────────────────────
+
+/** A country code or the leading 0 of a national number may differ; the number itself may not. */
+fun samePerson(requested: String, stored: String): Boolean {
+    if (ContactRepository.sameConversation(requested, stored)) return true
+    val a = ContactRepository.normalizePhone(requested)
+    val b = ContactRepository.normalizePhone(stored)
+    return a.length >= NATIONAL_DIGITS && b.length >= NATIONAL_DIGITS &&
+        a.takeLast(NATIONAL_DIGITS) == b.takeLast(NATIONAL_DIGITS)
+}
+
+private const val NATIONAL_DIGITS = 10
+
+/** A number keeps its own left to right order inside right-to-left text; a name stays as it is. */
+fun isolateNumber(text: String): String =
+    if (text.any { it.isDigit() } && text.all { it.isDigit() || it in " +-()*#" }) "\u2066$text\u2069" else text
+
+/** The space a tapped notification or another app's request belongs to, when it names one. */
+fun spaceFor(target: AppLaunchTarget): Space? = when (target) {
+    is AppLaunchTarget.Conversation -> Space.TABLET
+    is AppLaunchTarget.PhoneConversation -> Space.PHONE
+    else -> null
+}
 
 /** The tablet thread's draft after a hand-off: what was already typed there stays. */
 fun handoffDraft(existing: String, handed: String): String = when {

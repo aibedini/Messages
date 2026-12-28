@@ -175,13 +175,12 @@ class PhoneLineSenderTest {
         assertEquals(1, rows().size)
     }
 
-    @Test fun aChosenSimNeedsCurrentInformation() {
+    @Test fun aNamedSimWaitsWithItsNameWhenTheListIsOutdated() {
         lines = linesState(Freshness.STALE)
-        assertEquals(SendRejection.SIM_INFO_OUTDATED, rejection(LineChoice.Sim(SIM_A)))
-        conversation(preferred = SIM_A)
-        assertEquals(SendRejection.SIM_INFO_OUTDATED, rejection())
-        conversation()
-        assertTrue("the default line may wait", send() is SendAdmission.Queued)
+        assertEquals(SIM_A, row(queue(line = LineChoice.Sim(SIM_A)))!!.simRef)
+        conversation(preferred = SIM_B)
+        lines = linesState(Freshness.OLD).copy(lines = emptyList())
+        assertEquals("not listed in old news: the phone decides", SIM_B, row(queue())!!.simRef)
     }
 
     @Test fun recipientsThatCannotBeRepliedToAreRejected() {

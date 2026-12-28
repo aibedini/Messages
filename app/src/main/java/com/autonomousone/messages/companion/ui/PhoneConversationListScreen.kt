@@ -25,7 +25,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -40,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -61,6 +63,7 @@ import com.autonomousone.messages.ui.components.EmptyView
 import com.autonomousone.messages.ui.components.MessagesBottomNav
 import com.autonomousone.messages.ui.components.SmsItem
 import com.autonomousone.messages.utils.formatFullTimestamp
+import java.text.NumberFormat
 
 /** The widest a phone-space column gets on a tablet, as on the link screen. */
 internal val PHONE_CONTENT_MAX_WIDTH = 560.dp
@@ -109,6 +112,7 @@ fun PhoneSpaceScreen(navController: NavController, tabs: (@Composable () -> Unit
             onLoadMore = viewModel::loadMore,
             onOpen = { navController.navigate(Screen.PhoneThread.createRoute(it)) },
             onLinkAgain = { navController.navigate(Screen.LinkToPhone.route) },
+            onRetry = { viewModel.refresh(pulled = true) },
             modifier = Modifier.padding(padding),
         )
     }
@@ -127,16 +131,19 @@ fun PhoneListContent(
     onLinkAgain: () -> Unit,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    onRetry: () -> Unit = onRefresh,
 ) {
+    // Search results scroll on their own, so that the list is where it was left afterwards.
+    val resultsState = rememberLazyListState()
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = PHONE_CONTENT_MAX_WIDTH).fillMaxSize()) {
-            state.banner?.let { PhoneBannerCard(it, onLinkAgain) }
+            state.banner?.let { PhoneBannerCard(it, onLinkAgain, onRetry) }
             AppSearchBar(
                 query = query,
                 onQueryChange = onQueryChange,
                 placeholderText = stringResource(R.string.phone_search_hint),
             )
-            if (state.firstSync) FirstSyncStatus(state.firstSyncRows)
+            if (state.firstSync) FirstSyncStatus(state.firstSyncRows, state.firstSyncRunning)
             PullToRefreshBox(
                 isRefreshing = refreshing,
                 onRefresh = onRefresh,
@@ -145,7 +152,7 @@ fun PhoneListContent(
                 when {
                     !state.loaded -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                     state.rows.isEmpty() -> EmptyList(state, query)
-                    else -> Rows(state, listState, onOpen, onLoadMore)
+                    else -> Rows(state, if (state.searching) resultsState else listState, onOpen, onLoadMore)
                 }
             }
         }
@@ -193,12 +200,14 @@ private fun Rows(
     val atTop = remember(first) { Snapshot.withoutReadObservation { listState.firstVisibleItemIndex == 0 } }
     LaunchedEffect(first) { if (atTop) listState.scrollToItem(0) }
 
-    val lockedText = stringResource(R.string.phone_locked)
+    val lockedText = stringResource(R.string.phone_locked_short)
     val unknown = stringResource(R.string.phone_unknown_sender)
     val unreadText = stringResource(R.string.phone_unread)
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+    // On a wide screen the rows share the edges of the search box and the banner.
+    val side = if (LocalConfiguration.current.screenWidthDp.dp > PHONE_CONTENT_MAX_WIDTH) 20.dp else 0.dp
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(horizontal = side)) {
         items(rows, key = { it.conversationId }) { row ->
-            val title = row.title.ifBlank { unknown }
+            val title = isolateNumber(row.title.ifBlank { unknown })
             SmsItem(
                 sms = Sms(
                     id = 0, threadId = 0, sender = title,
@@ -218,17 +227,25 @@ private const val LOAD_AHEAD = 10
 
 /** The first copy of the phone's messages; the server gives no total, so only a count. */
 @Composable
-fun FirstSyncStatus(rows: Long) {
+fun FirstSyncStatus(rows: Long, running: Boolean) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(stringResource(R.string.phone_first_sync), style = MaterialTheme.typography.bodyMedium)
-        LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (running) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        } else {
+            Text(
+                stringResource(R.string.phone_first_sync_paused),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (rows > 0) {
             Text(
-                stringResource(R.string.phone_first_sync_rows, rows),
-                style = MaterialTheme.typography.labelSmall,
+                stringResource(R.string.phone_first_sync_rows, NumberFormat.getIntegerInstance().format(rows)),
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -237,11 +254,12 @@ fun FirstSyncStatus(rows: Long) {
 
 /** What is wrong between this tablet and the phone, with the way out where there is one. */
 @Composable
-fun PhoneBannerCard(banner: PhoneBanner, onLinkAgain: () -> Unit) {
+fun PhoneBannerCard(banner: PhoneBanner, onLinkAgain: () -> Unit, onRetry: () -> Unit = {}) {
     val text = when (banner) {
         PhoneBanner.UpdateRequired -> stringResource(R.string.phone_update_required)
         PhoneBanner.LinkAgain -> stringResource(R.string.phone_storage_error)
         PhoneBanner.ServerTrouble -> stringResource(R.string.phone_server_trouble)
+        PhoneBanner.KeysDegraded -> stringResource(R.string.phone_keys_degraded)
         PhoneBanner.PhoneNeverSeen -> stringResource(R.string.phone_never_seen)
         is PhoneBanner.PhoneOffline ->
             listOfNotNull(stringResource(R.string.phone_offline), lastSeen(banner.seenAt)).joinToString(" ")
@@ -252,7 +270,7 @@ fun PhoneBannerCard(banner: PhoneBanner, onLinkAgain: () -> Unit) {
             },
         ).joinToString(" ")
     }
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text,
@@ -260,7 +278,9 @@ fun PhoneBannerCard(banner: PhoneBanner, onLinkAgain: () -> Unit) {
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
             if (banner == PhoneBanner.LinkAgain) {
-                OutlinedButton(onClick = onLinkAgain) { Text(stringResource(R.string.phone_link_again)) }
+                // Trying again loses nothing, so it comes first.
+                FilledTonalButton(onClick = onRetry) { Text(stringResource(R.string.action_retry)) }
+                TextButton(onClick = onLinkAgain) { Text(stringResource(R.string.phone_link_again)) }
             }
         }
     }

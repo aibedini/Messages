@@ -14,6 +14,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.autonomousone.messages.companion.ui.PhoneDrafts
 
 class CompanionUnlinkerTest {
     private var reply = Reply(body = """{"ok":true}""")
@@ -95,6 +96,14 @@ class CompanionUnlinkerTest {
         unlinker.unlink(keys.deviceId, notifyServer = false)
         assertEquals(0, server.requests.size)
         assertFalse(state.isCompanion)
+    }
+
+    @Test
+    fun unsentTextToThePhonesContactsEndsWithTheLink() = runBlocking {
+        link()
+        PhoneDrafts.set("c", "not sent")
+        unlinker.unlink(null)
+        assertEquals("", PhoneDrafts.get("c"))
     }
 
     @Test

@@ -34,6 +34,9 @@ interface PhoneListSource {
 
     /** Brings the mirror up to date and pushes what waits in the outbox. */
     suspend fun refresh()
+
+    /** Whether a copy of the phone's messages has ever finished. */
+    suspend fun hasSnapshot(): Boolean
 }
 
 /** [loaded] false until the mirror has answered; [searching] while [rows] are search results. */
@@ -44,6 +47,8 @@ data class PhoneListState(
     val banner: PhoneBanner? = null,
     val firstSync: Boolean = false,
     val firstSyncRows: Long = 0,
+    /** False while a first copy waits for another pass. */
+    val firstSyncRunning: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -80,17 +85,18 @@ class PhoneConversationListViewModel(private val source: PhoneListSource) : View
     val state: StateFlow<PhoneListState> = combine(
         flow { page.collect { emit(it) } },
         results,
-        source.sync,
+        source.sync.map { it to (it.lastSyncedAt == null && !source.hasSnapshot()) },
         source.lines,
-    ) { rows, found, sync, lines ->
+    ) { rows, found, (sync, never), lines ->
         loadedCount = rows.size
         PhoneListState(
             loaded = true,
             rows = found ?: rows,
             searching = found != null,
             banner = bannerOf(sync, lines),
-            firstSync = sync.firstSync,
+            firstSync = sync.firstSync || never,
             firstSyncRows = sync.firstSyncRows,
+            firstSyncRunning = sync.syncing,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), PhoneListState())
 
