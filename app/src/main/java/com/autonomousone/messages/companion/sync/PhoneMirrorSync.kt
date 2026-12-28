@@ -32,6 +32,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
@@ -133,7 +134,8 @@ class PhoneMirrorSync(
     private var blockedUntil: Long? = null
 
     /** Arrivals already handed to a caller: a pass stops early only for others. */
-    private val reported = HashSet<String>()
+    private val reported: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    internal val reportedCount get() = reported.size
 
     private val mutable = MutableStateFlow(SyncUiState())
     val state: StateFlow<SyncUiState> = mutable.asStateFlow()
@@ -180,6 +182,8 @@ class PhoneMirrorSync(
     suspend fun confirmNotified(messageIds: Collection<String>) {
         val owner = stateOwner ?: return
         if (messageIds.isEmpty()) return
+        // Confirmed ones are never returned again, so there is nothing to remember about them.
+        reported.removeAll(messageIds.toSet())
         try {
             withContext(Dispatchers.IO) {
                 Mirror(store, barrier, owner).write { keepArrived { it !in messageIds } }

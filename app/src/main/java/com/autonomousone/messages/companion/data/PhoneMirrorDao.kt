@@ -97,15 +97,18 @@ abstract class PhoneMirrorDao : MirrorRows, MirrorKeyRows, MirrorSyncStore, Outb
 
     /** Rows and [meta] (cursor) commit together. */
     @Transaction
-    override suspend fun applyPage(events: List<MirrorEvent>, meta: Map<String, String>, notifyAfter: Long?) {
+    override suspend fun applyPage(
+        events: List<MirrorEvent>,
+        meta: Map<String, String>,
+        notifyAfter: Long?,
+        resetContacts: Boolean,
+    ) {
+        if (resetContacts) {
+            clearContacts()
+            deleteContactOrder()
+            deleteMeta(MirrorPage.CONTACTS_FLOOR)
+        }
         MirrorPage.write(this, events, meta, notifyAfter)
-    }
-
-    @Transaction
-    override suspend fun resetContacts() {
-        clearContacts()
-        deleteContactOrder()
-        deleteMeta(MirrorPage.CONTACTS_FLOOR)
     }
 
     @Transaction

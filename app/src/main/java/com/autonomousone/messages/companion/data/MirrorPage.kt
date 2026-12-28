@@ -33,11 +33,16 @@ interface MirrorRows {
 
 /** What the sync engine needs of the mirror; [PhoneMirrorDao] implements it. */
 interface MirrorSyncStore {
-    /** Rows and [meta] (cursor) commit together. See [MirrorPage.write] for [notifyAfter]. */
-    suspend fun applyPage(events: List<MirrorEvent>, meta: Map<String, String>, notifyAfter: Long?)
-
-    /** Forgets the phone book and its ordering, so that an older complete one can be applied. */
-    suspend fun resetContacts()
+    /**
+     * Rows and [meta] (cursor) commit together. See [MirrorPage.write] for [notifyAfter].
+     * [resetContacts] first forgets the phone book and its ordering, in the same transaction.
+     */
+    suspend fun applyPage(
+        events: List<MirrorEvent>,
+        meta: Map<String, String>,
+        notifyAfter: Long?,
+        resetContacts: Boolean = false,
+    )
 
     /** The first page of a snapshot replaces the replica in one transaction. */
     suspend fun replaceWithSnapshot(events: List<MirrorEvent>, meta: Map<String, String>)

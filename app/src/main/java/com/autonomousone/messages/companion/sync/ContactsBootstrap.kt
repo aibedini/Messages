@@ -17,17 +17,17 @@ internal class ContactsBootstrap(
     private val mirror: Mirror,
     private val keys: ContentKeyLookup,
 ) {
-    private class Book(val id: String, val count: Long) {
+    private class Book(val count: Long) {
         val chunks = sortedMapOf<Long, MirrorEvent>()
         var latest = 0L
         val complete get() = chunks.size.toLong() == count
     }
 
-    /** The newest book not yet given up on; only its chunks are held. */
-    private var candidate: Book? = null
+    /** Books still being put together, the one that gave a chunk longest ago first. */
+    private val books = LinkedHashMap<String, Book>()
 
-    /** Newer books that turned out incomplete. */
-    private val abandoned = HashSet<String>()
+    /** Books let go to bound memory, with their newest sequence. */
+    private val dropped = HashMap<String, Long>()
 
     suspend fun run() {
         if (mirror.store.meta(PENDING) == null) return
@@ -45,39 +45,43 @@ internal class ContactsBootstrap(
                 .sortedByDescending { it.event.sequence }
                 .forEach { if (it.event.type == CHANGED) changes += it else collect(it) }
             val next = SyncWire.number(page, "nextBeforeSequence")
-            if (candidate?.complete == true || page.opt("hasMore") != true || next == null) break
+            // As the web does: the first page that completes any book is the last one needed.
+            if (books.values.any { it.complete } || page.opt("hasMore") != true || next == null) break
             requireValid(before.let { it == null || next < it })
             before = next
         }
-        val selected = candidate?.takeIf { it.complete }
+        val selected = books.values.filter { it.complete }.maxByOrNull { it.latest }
+        val others = books.values.filter { it !== selected }.map { it.latest } + dropped.values
+        val newerIncomplete = selected != null && others.any { it > selected.latest }
         mirror.write {
             if (selected != null) {
                 // The chunks replace the book together, whatever order they were stored in.
                 val first = selected.chunks.values.minOf { it.event.sequence }
                 val chunks = selected.chunks.values.map { it.copy(event = it.event.copy(sequence = first)) }
                 val later = changes.filter { it.event.sequence > selected.latest }.sortedBy { it.event.sequence }
-                // The abandoned one's first chunk already replaced the stored book with part of its own.
-                if (abandoned.isNotEmpty()) resetContacts()
-                applyPage(chunks + later, emptyMap(), null)
+                // Another book with chunks after this one began may already have put rows of its
+                // own in the stored book, which replacing by sequence would keep.
+                applyPage(chunks + later, emptyMap(), null, resetContacts = others.any { it > first })
             }
-            if (selected == null || abandoned.isNotEmpty()) putMeta(MirrorMeta(WAITING_AFTER, examined.toString()))
+            if (selected == null || newerIncomplete) putMeta(MirrorMeta(WAITING_AFTER, examined.toString()))
             else deleteMeta(WAITING_AFTER)
             deleteMeta(PENDING)
         }
     }
 
-    /** Called newest first. */
+    /** Called newest first. Two books can interleave: the server orders chunks as they got through. */
     private fun collect(item: MirrorEvent) {
         val payload = item.payload ?: return
         val id = payload.opt("snapshotId") as? String ?: return
         val index = SyncWire.number(payload, "chunkIndex") ?: return
         val count = SyncWire.number(payload, "chunkCount") ?: return
-        if (index < 0 || index >= count || id in abandoned) return
-        var book = candidate
-        if (book?.id != id) {
-            if (book?.complete == true) return
-            if (book != null) abandoned += book.id
-            book = Book(id, count).also { candidate = it }
+        if (index < 0 || index >= count || id in dropped) return
+        // Removed and put back, so that the order is that of the last chunk seen.
+        val book = books.remove(id) ?: Book(count)
+        books[id] = book
+        if (books.size > MAX_BOOKS) {
+            val stale = books.keys.first()
+            dropped[stale] = books.remove(stale)!!.latest
         }
         if (book.count != count) return
         book.chunks[index] = item
@@ -89,6 +93,7 @@ internal class ContactsBootstrap(
         private const val CHANGED = "CONTACTS_CHANGED"
         private const val PAGE = 100
         private const val MAX_PAGES = 20
+        private const val MAX_BOOKS = 4
 
         /** Set by a completed snapshot, by a new contacts key and by news for [WAITING_AFTER]. */
         const val PENDING = "contacts.load"

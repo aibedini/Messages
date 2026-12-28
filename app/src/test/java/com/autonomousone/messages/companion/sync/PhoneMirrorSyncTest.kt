@@ -784,6 +784,65 @@ class PhoneMirrorSyncTest {
         assertTrue(meta("contacts.waitingAfter") != null)
     }
 
+    private fun name(number: String) = runBlocking { db.contactName(number) }
+
+    /** A two-chunk book's chunk, its number naming both the book and the chunk. */
+    private fun chunk(book: String, index: Int) = phone.contacts(
+        "CONTACTS_SNAPSHOT", book, index, 2, "$book$index$book$index$book$index" to "$book$index",
+    )
+
+    @Test fun interleavedPhoneBooksGiveTheNewestCompleteOne() {
+        server.keyring += phone.contactsGrant()
+        for ((book, index) in listOf("7" to 0, "8" to 0, "7" to 1, "8" to 1)) server.contacts += chunk(book, index)
+        server.baseline = phone.sequence
+        server.contactPageSize = 1
+        grantKeys()
+        assertTrue(run().caughtUp)
+        assertEquals("80", name("808080"))
+        assertEquals("81", name("818181"))
+        assertNull(name("707070"))
+        assertNull(name("717171"))
+        assertNull(meta("contacts.waitingAfter"))
+    }
+
+    @Test fun anIncompleteBookBetweenTheChunksOfAnotherDoesNotHideIt() {
+        server.keyring += phone.contactsGrant()
+        for ((book, index) in listOf("8" to 0, "7" to 0, "8" to 1)) server.contacts += chunk(book, index)
+        server.baseline = phone.sequence
+        server.contactPageSize = 1
+        grantKeys()
+        assertTrue(run().caughtUp)
+        assertEquals("80", name("808080"))
+        assertEquals("81", name("818181"))
+        assertNull(name("707070"))
+    }
+
+    @Test fun aPhoneBookThatFailsToStoreLeavesTheOldOne() {
+        bootstrapped()
+        runBlocking { db.putContact(MirrorContact("1111111", "Kept")) }
+        server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "whole", 0, 1, "2222222" to "Whole")
+        server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "part", 0, 2, "3333333" to "Part")
+        server.keyring += phone.contactsGrant()
+        db.failContactWrite = true
+        assertFalse(run().caughtUp)
+        assertEquals(SyncError.STORAGE, sync.state.value.error)
+        assertEquals("Kept", name("1111111"))
+
+        db.failContactWrite = false
+        assertTrue(run().caughtUp)
+        assertEquals("Whole", name("2222222"))
+        assertNull(name("1111111"))
+    }
+
+    @Test fun confirmedArrivalsAreForgotten() {
+        bootstrapped()
+        server.events += phone.message("m1", LINKED_AT)
+        unconfirmed()
+        assertEquals(1, sync.reportedCount)
+        runBlocking { sync.confirmNotified(listOf("m1")) }
+        assertEquals(0, sync.reportedCount)
+    }
+
     @Test fun arrivalsAreReportedBeforeThePhoneBookIsLoaded() {
         bootstrapped()
         server.contacts += phone.contacts("CONTACTS_SNAPSHOT", "s1", 0, 1, "1111111" to "First")

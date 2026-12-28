@@ -16,6 +16,7 @@ internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore, Outbox
     val lockedAfter = mutableListOf<String?>()
     var failWalk: (walk: Int) -> Boolean = { false }
     var conversationQueries = 0
+    var failContactWrite = false
 
     init {
         val schema = File("schemas/com.autonomousone.messages.companion.data.PhoneMirrorDatabase/1.json")
@@ -31,15 +32,19 @@ internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore, Outbox
         }
     }
 
-    override suspend fun applyPage(events: List<MirrorEvent>, meta: Map<String, String>, notifyAfter: Long?) {
-        transaction { MirrorPage.write(this, events, meta, notifyAfter) }
-    }
-
-    override suspend fun resetContacts() {
+    override suspend fun applyPage(
+        events: List<MirrorEvent>,
+        meta: Map<String, String>,
+        notifyAfter: Long?,
+        resetContacts: Boolean,
+    ) {
         transaction {
-            clearContacts()
-            update(DELETE_CONTACT_ORDER_SQL)
-            deleteMeta(MirrorPage.CONTACTS_FLOOR)
+            if (resetContacts) {
+                clearContacts()
+                update(DELETE_CONTACT_ORDER_SQL)
+                deleteMeta(MirrorPage.CONTACTS_FLOOR)
+            }
+            MirrorPage.write(this, events, meta, notifyAfter)
         }
     }
 
@@ -228,8 +233,10 @@ internal class SqliteMirror : MirrorRows, MirrorKeyRows, MirrorSyncStore, Outbox
     override suspend fun allContacts() =
         query("SELECT * FROM mirror_contacts") { MirrorContact(it.getString("normalizedPhone"), it.getString("displayName")) }
 
-    override suspend fun putContact(row: MirrorContact) =
+    override suspend fun putContact(row: MirrorContact) {
+        check(!failContactWrite) { "disk" }
         put("mirror_contacts", "normalizedPhone" to row.normalizedPhone, "displayName" to row.displayName)
+    }
 
     override suspend fun deleteContact(normalizedPhone: String) =
         update(DELETE_CONTACT_SQL, "normalizedPhone" to normalizedPhone)
