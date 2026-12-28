@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.autonomousone.messages.R
 import com.autonomousone.messages.data.MessagesDatabase
 import com.autonomousone.messages.data.TrustedDeviceEntity
 import com.autonomousone.messages.navigation.Screen
@@ -745,11 +747,18 @@ fun LinkedDevicesScreen(navController: androidx.navigation.NavController) {
                     // variant. The WEB_PWA variant below is deliberately unchanged.
                     val isAiDevice = info.deviceType == PairingCapabilityContract.DEVICE_TYPE_AI_AGENT
                     val aiApproval = AiDeviceApprovalState(acknowledged = aiAcknowledged)
+                    val isTablet = info.deviceType == PairingCapabilityContract.DEVICE_TYPE_ANDROID_TABLET
+                    val tabletName = stringResource(R.string.linked_tablet_name)
+                    val tabletLinked = stringResource(R.string.linked_tablet_done)
                     cameraError?.let {
                         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
                     Text(
-                        if (isAiDevice) "Link AI device?" else "Link new device?",
+                        when {
+                            isAiDevice -> "Link AI device?"
+                            isTablet -> stringResource(R.string.linked_tablet_title)
+                            else -> "Link new device?"
+                        },
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -774,6 +783,8 @@ fun LinkedDevicesScreen(navController: androidx.navigation.NavController) {
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    } else if (isTablet) {
+                        Text(stringResource(R.string.linked_tablet_access), style = MaterialTheme.typography.bodyMedium)
                     } else {
                         Text("✓ Read messages\n✓ Send messages\n✓ Receive notifications", style = MaterialTheme.typography.bodyMedium)
                     }
@@ -879,6 +890,8 @@ fun LinkedDevicesScreen(navController: androidx.navigation.NavController) {
                                                             deviceId = info0.webDeviceId,
                                                             displayName = if (info0.deviceType == PairingCapabilityContract.DEVICE_TYPE_AI_AGENT) {
                                                                 "AI · ${info0.origin.removePrefix("https://").take(32)}"
+                                                            } else if (info0.deviceType == PairingCapabilityContract.DEVICE_TYPE_ANDROID_TABLET) {
+                                                                tabletName
                                                             } else {
                                                                 "Web · ${info0.origin.removePrefix("https://").take(32)}"
                                                             },
@@ -922,7 +935,11 @@ fun LinkedDevicesScreen(navController: androidx.navigation.NavController) {
                                                             com.autonomousone.messages.data.TelephonySyncCoordinator.get(context)
                                                                 .requestCloudBackfillForLinkedDevice(info0.webDeviceId)
                                                         }
-                                                        result = "✅ Device linked — continue in the browser"
+                                                        result = if (info0.deviceType == PairingCapabilityContract.DEVICE_TYPE_ANDROID_TABLET) {
+                                                            "✅ $tabletLinked"
+                                                        } else {
+                                                            "✅ Device linked — continue in the browser"
+                                                        }
                                                         step = "LINKED"
                                                     } else {
                                                         result = "❌ Link failed: ${res.exceptionOrNull()?.message}"
@@ -951,10 +968,11 @@ fun LinkedDevicesScreen(navController: androidx.navigation.NavController) {
 
                 "LINKED" -> {
                     Text(
-                        if (scanned?.deviceType == PairingCapabilityContract.DEVICE_TYPE_AI_AGENT) {
-                            "AI device linked — read + suggest only"
-                        } else {
-                            "Device linked — continue in the browser"
+                        when (scanned?.deviceType) {
+                            PairingCapabilityContract.DEVICE_TYPE_AI_AGENT -> "AI device linked — read + suggest only"
+                            PairingCapabilityContract.DEVICE_TYPE_ANDROID_TABLET ->
+                                stringResource(R.string.linked_tablet_done)
+                            else -> "Device linked — continue in the browser"
                         }
                     )
                     Button(onClick = { step = "LIST" }) { Text("Done") }

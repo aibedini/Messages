@@ -839,4 +839,8 @@
     <string name="ai_suggestions_row_card_badge">همراه با کارت بانکی</string>
     <string name="ai_suggestions_inserted">به کادر پاسخ اضافه شد</string>
     <string name="ai_suggestions_edit_action">درج در کادر پاسخ</string>
+    <string name="linked_tablet_title">تبلت پیوند داده شود؟</string>
+    <string name="linked_tablet_access">تبلت می‌تواند پیام‌های این گوشی را بخواند و از خط‌های آن پیامک بفرستد. هر وقت بخواهید می‌توانید پیوندش را قطع کنید.</string>
+    <string name="linked_tablet_name">تبلت اندروید</string>
+    <string name="linked_tablet_done">تبلت پیوند داده شد. روی تبلت ادامه دهید.</string>
 </resources>

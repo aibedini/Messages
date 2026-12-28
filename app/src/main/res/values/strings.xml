@@ -846,4 +846,8 @@
     <string name="ai_suggestions_row_card_badge">Includes bank card</string>
     <string name="ai_suggestions_inserted">Added to the reply box</string>
     <string name="ai_suggestions_edit_action">Insert into reply</string>
+    <string name="linked_tablet_title">Link tablet?</string>
+    <string name="linked_tablet_access">The tablet will be able to read this phone\'s messages and send SMS from its lines. You can unlink it at any time.</string>
+    <string name="linked_tablet_name">Android tablet</string>
+    <string name="linked_tablet_done">Tablet linked. Continue on the tablet.</string>
 </resources>

@@ -45,7 +45,7 @@ object PairingClient {
         val expiresAt: Long,
         val transcriptHash: String,
         val apiOrigin: String = "",
-        /** XR-GA-008: WEB_PWA (default, unchanged) or AI_AGENT. */
+        /** XR-GA-008: WEB_PWA (default, unchanged), AI_AGENT or ANDROID_TABLET. */
         val deviceType: String = PairingCapabilityContract.DEVICE_TYPE_WEB_PWA,
         val rawMetadata: JSONObject? = null
     )
@@ -187,9 +187,7 @@ object PairingClient {
             require(PairingCapabilityContract.capabilitiesAreValidFor(deviceType, capabilities)) {
                 "stage=PREPARING_APPROVAL reason=certificate_capability_policy_violation"
             }
-            require(historyGrant == PairingCapabilityContract.HISTORY_FROM_NOW_ON ||
-                (deviceType == PairingCapabilityContract.DEVICE_TYPE_WEB_PWA &&
-                    historyGrant == PairingCapabilityContract.HISTORY_FULL)) {
+            require(PairingCapabilityContract.historyGrantAllowed(deviceType, historyGrant)) {
                 "stage=PREPARING_APPROVAL reason=history_grant_policy_violation"
             }
             val certificate = JSONObject().apply {
