@@ -25,6 +25,17 @@ class FirewallSenderTest {
         assertFalse(localOnly("", "482913"))
     }
 
+    @Test fun aBlockedNumberIsFoundHoweverTheProviderSpelledIt() {
+        assertTrue(localOnly("0912 345 6789", "hello", setOf("09123456789")))
+        assertTrue(localOnly("09123456789", "hello", setOf("0912 345 6789")))
+        assertTrue(localOnly("۰۹۱۲-۳۴۵-۶۷۸۹", "hello", setOf("09123456789")))
+        assertTrue("part of a number, as before", localOnly("+98 912 345 6789", "hello", setOf("9123456789")))
+        assertFalse(localOnly("0912 345 6780", "hello", setOf("09123456789")))
+        // A name is matched as written: its digits are not a number.
+        assertFalse(localOnly("Shop-24", "hello", setOf("24-7 Shop")))
+        assertFalse(localOnly("0912 345 6789", "hello", setOf("MyShop")))
+    }
+
     /** The coordinator needs Room and the Keystore, so its wiring is checked in the source. */
     @Test fun everyCloudEventTellsTheFirewallTheRawSender() {
         val source = File("src/main/java/com/autonomousone/messages/data/TelephonySyncCoordinator.kt").readText()

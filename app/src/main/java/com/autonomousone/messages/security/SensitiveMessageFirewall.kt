@@ -1,5 +1,6 @@
 package com.autonomousone.messages.security
 
+import com.autonomousone.messages.repository.PhoneIdentity
 import com.autonomousone.messages.utils.DigitNormalizer
 
 /**
@@ -140,6 +141,25 @@ object SensitiveMessageFirewall {
     // ── Policy resolution ───────────────────────────────────────────────────
 
     /**
+     * Whether [sender] is on the user's local-only list: an entry is part of the address as the
+     * provider wrote it, or, for numbers, of its normalized form, so spacing does not matter.
+     * Every path that decides what leaves the device asks here.
+     */
+    fun isListedLocalOnly(sender: String, entries: Set<String>): Boolean {
+        val raw = DigitNormalizer.toAsciiDigits(sender).trim().lowercase()
+        if (raw.isEmpty()) return false
+        // The digits in a sender's name are not a phone number.
+        val number = if (raw.any(Char::isLetter)) "" else PhoneIdentity.normalize(raw)
+        return entries.any { entry ->
+            val written = DigitNormalizer.toAsciiDigits(entry).trim().lowercase()
+            if (written.isNotEmpty() && raw.contains(written)) return@any true
+            if (number.isEmpty() || written.any(Char::isLetter)) return@any false
+            val wanted = PhoneIdentity.normalize(written)
+            wanted.isNotEmpty() && number.contains(wanted)
+        }
+    }
+
+    /**
      * Resolve the policy for a verdict, honoring ADR-006 §10 defaults,
      * per-sender overrides and the ambiguity mode. Order matters:
      *   1. user local-only sender list (strongest)
@@ -156,9 +176,7 @@ object SensitiveMessageFirewall {
         ambiguityMode: AmbiguityMode
     ): Policy {
         val s = DigitNormalizer.toAsciiDigits(sender).trim().lowercase()
-        if (s.isNotEmpty() && localOnlySenders.any { s.contains(it.lowercase()) }) {
-            return Policy.LOCAL_ONLY
-        }
+        if (isListedLocalOnly(sender, localOnlySenders)) return Policy.LOCAL_ONLY
         return when (verdict.category) {
             Category.OTP_SECURITY_CODE,
             Category.BANK_SECURITY_CODE,

@@ -45,7 +45,8 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 - **A message held back by a call is no longer marked as failed** while it waits to be sent again.
 - **A sender you keep on this phone only, with a name instead of a number, is no longer uploaded**
   by the history upload or its repair pass.
-- **Contact photos upload after messages**, so they never hold messages back.
+- **Contact photos upload in the background**, so they never hold new messages back.
+- **A number you keep on this phone only is matched however it is spaced.**
 
 ---
 
