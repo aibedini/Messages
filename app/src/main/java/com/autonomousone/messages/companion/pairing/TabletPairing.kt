@@ -72,6 +72,7 @@ class TabletPairing(
         { origin, token -> CompanionApi(origin, token) },
     private val pollMs: Long = 2_000,
     private val now: () -> Long = System::currentTimeMillis,
+    private val finishMs: Long = 30_000,
 ) {
     private class Failure(val reason: PairingFailure) : Exception()
 
@@ -122,6 +123,8 @@ class TabletPairing(
         val sessionId = created.getString("pairingSessionId")
         val pollSecret = created.getString("pollSecret")
         val code = created.getString("pairingCode")
+        // The phone reads only this shape, and the QR cannot hold just anything.
+        if (!CODE_SHAPE.matches(code)) fail(PairingFailure.SERVER)
         // Counted from here, so a tablet with a wrong clock still shows a code for its full life.
         val deadline = now() + created.getLong("ttlSeconds") * 1000
         emit(PairingStage.ShowCode("GMWEB:PAIR:1:$code", code, deadline))
@@ -129,6 +132,22 @@ class TabletPairing(
         val approval = awaitApproval(anonymous, sessionId, pollSecret, deadline)
         emit(PairingStage.Verifying)
 
+        // The phone has approved: giving up now would leave a half made link on the server.
+        withContext(NonCancellable) {
+            withTimeoutOrNull(finishMs) { finish(anonymous, origin, qr, transcriptHash, sessionId, pollSecret, approval) }
+        } ?: fail(PairingFailure.NETWORK)
+    }
+
+    /** Checks the approval, completes the session and stores the link. */
+    private suspend fun finish(
+        anonymous: CompanionApi,
+        origin: String,
+        qr: JSONObject,
+        transcriptHash: String,
+        sessionId: String,
+        pollSecret: String,
+        approval: JSONObject,
+    ) {
         val certificateText = approval.getString("certificate")
         val certificate = runCatching { JSONObject(certificateText) }.getOrNull()
             ?: fail(PairingFailure.CERTIFICATE)
@@ -302,6 +321,7 @@ class TabletPairing(
         private const val DEVICE_TYPE = PairingCapabilityContract.DEVICE_TYPE_ANDROID_TABLET
         private const val READ_MESSAGES = "READ_MESSAGES"
         private const val CLEANUP_TIMEOUT_MS = 10_000L
+        private val CODE_SHAPE = Regex("[A-Z0-9]{10}")
 
         /** Process-wide: every instance shares the keys and the link. */
         private val running = Mutex()

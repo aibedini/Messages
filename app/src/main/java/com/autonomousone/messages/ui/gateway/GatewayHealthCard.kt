@@ -83,7 +83,8 @@ fun GatewayHealthCard(
     diagnosticResult: GatewayConnectivityResult?,
     onRunDiagnostics: () -> Unit,
     onReconnect: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    reconnectEnabled: Boolean = true
 ) {
     val tone = GatewayHealthPresentation.tone(health.overall)
     Card(
@@ -144,7 +145,7 @@ fun GatewayHealthCard(
                         GatewayActionButton(
                             label = if (reconnecting) "Reconnecting..." else "Reconnect",
                             icon = Icons.Default.Sync,
-                            enabled = !reconnecting,
+                            enabled = reconnectEnabled && !reconnecting,
                             onClick = onReconnect,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -162,7 +163,7 @@ fun GatewayHealthCard(
                         GatewayActionButton(
                             label = if (reconnecting) "Reconnecting..." else "Reconnect",
                             icon = Icons.Default.Sync,
-                            enabled = !reconnecting,
+                            enabled = reconnectEnabled && !reconnecting,
                             onClick = onReconnect,
                             modifier = Modifier.weight(1f)
                         )

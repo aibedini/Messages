@@ -173,19 +173,22 @@ fun GatewayScreen(
             }
 
             // ── 0. Setup steps header (what is this page? what do I do?) ────
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                    )
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("How this works", fontWeight = FontWeight.Bold)
-                        StepRow(step = 1, text = "Turn the gateway ON below (first time asks for privacy consent).")
-                        StepRow(step = 2, text = "Connect a server: GMweb bridge (easiest) or Cloud backend or LAN.")
-                        StepRow(step = 3, text = "Share the API key with that server so it can authenticate.")
+            // Its steps cannot be followed on a linked tablet.
+            if (!linkedTablet) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        )
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("How this works", fontWeight = FontWeight.Bold)
+                            StepRow(step = 1, text = "Turn the gateway ON below (first time asks for privacy consent).")
+                            StepRow(step = 2, text = "Connect a server: GMweb bridge (easiest) or Cloud backend or LAN.")
+                            StepRow(step = 3, text = "Share the API key with that server so it can authenticate.")
+                        }
                     }
                 }
             }
@@ -431,7 +434,8 @@ fun GatewayScreen(
                     diagnosticRunning = viewModel.diagnosticRunning,
                     diagnosticResult = viewModel.diagnosticResult,
                     onRunDiagnostics = { viewModel.runDiagnostics() },
-                    onReconnect = { viewModel.reconnectNow() }
+                    onReconnect = { viewModel.reconnectNow() },
+                    reconnectEnabled = !linkedTablet
                 )
             }
 

@@ -290,6 +290,42 @@ class TabletPairingTest {
     }
 
     @Test
+    fun leavingWhileTheApprovalIsCheckedStillFinishesTheLink(): Unit = runBlocking {
+        lateinit var job: Job
+        gmweb.beforeComplete = { job.cancel() }
+        job = launch(start = CoroutineStart.LAZY) { pairing.start(gmweb.server.origin).toList() }
+        withTimeout(20_000) { job.join() }
+        assertTrue(state.isCompanion)
+        assertEquals("device-token", state.token())
+        assertTrue("the session is kept", gmweb.server.requests.none { it.method == "DELETE" })
+    }
+
+    @Test
+    fun finishingTheApprovalIsBounded() {
+        val slow = TabletPairing(
+            keys, state, { blocker }, { mirrorWipes++ },
+            api = { origin, token -> CompanionApi(origin, token, gmweb.server.client) },
+            pollMs = 1,
+            finishMs = 200,
+        )
+        gmweb.beforeComplete = { Thread.sleep(2_000) }
+        val stages = runBlocking { withTimeout(20_000) { slow.start(gmweb.server.origin).toList() } }
+        assertEquals(PairingFailure.NETWORK, failure(stages))
+        assertNothingStored()
+    }
+
+    @Test
+    fun aCodeOfAnotherShapeIsAServerErrorAndNeverShown() {
+        for (code in listOf("abcdefgh23", "ABC", "ABCDEFGH234", "ABCDEFG-23", "")) {
+            gmweb.pairingCode = code
+            val stages = pair()
+            assertEquals(code, PairingFailure.SERVER, failure(stages))
+            assertTrue(code, stages.none { it is PairingStage.ShowCode })
+            assertNothingStored()
+        }
+    }
+
+    @Test
     fun anImpossiblePortIsAnAddressError() {
         val id = keys.deviceId
         assertEquals(PairingFailure.BAD_ADDRESS, failure(pair("https://gmweb.example:99999")))

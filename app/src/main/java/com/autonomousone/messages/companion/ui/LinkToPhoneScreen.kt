@@ -82,7 +82,8 @@ fun LinkToPhoneScreen(navController: NavController) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
     // Leaving the screen gives up the attempt; a rotation keeps it.
     DisposableEffect(viewModel) {
-        onDispose { if ((context as? Activity)?.isChangingConfigurations != true) viewModel.cancel() }
+        viewModel.onShown()
+        onDispose { if ((context as? Activity)?.isChangingConfigurations != true) viewModel.onLeft() }
     }
 
     Scaffold(
@@ -120,8 +121,8 @@ fun LinkToPhoneScreen(navController: NavController) {
                 when (val current = state) {
                     LinkUiState.Loading -> CircularProgressIndicator()
                     is LinkUiState.Setup -> Setup(current, viewModel)
-                    is LinkUiState.Blocked -> Blocked(current, viewModel) {
-                        navController.navigate(Screen.Gateway.route)
+                    is LinkUiState.Blocked -> Blocked(current, viewModel) { route ->
+                        navController.navigate(route)
                     }
                     is LinkUiState.Working -> {
                         Progress(if (current.verifying) R.string.link_verifying else R.string.link_preparing)
@@ -171,7 +172,7 @@ private fun Setup(state: LinkUiState.Setup, viewModel: LinkToPhoneViewModel) {
 }
 
 @Composable
-private fun Blocked(state: LinkUiState.Blocked, viewModel: LinkToPhoneViewModel, onOpenGateway: () -> Unit) {
+private fun Blocked(state: LinkUiState.Blocked, viewModel: LinkToPhoneViewModel, onOpen: (String) -> Unit) {
     val gatewayOn = state.reason == LinkBlocker.GATEWAY_ON
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -198,8 +199,13 @@ private fun Blocked(state: LinkUiState.Blocked, viewModel: LinkToPhoneViewModel,
                     )
                 }
             }
-            OutlinedButton(onClick = onOpenGateway, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.link_open_gateway))
+            // The primary is unlinked on the linked devices screen, not on the gateway's.
+            OutlinedButton(
+                onClick = { onOpen(if (gatewayOn) Screen.Gateway.route else Screen.LinkedDevices.route) },
+                enabled = !state.turningOff,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(if (gatewayOn) R.string.link_open_gateway else R.string.link_open_devices))
             }
         }
     }
@@ -287,6 +293,12 @@ private fun Linked(state: LinkUiState.Linked, viewModel: LinkToPhoneViewModel) {
             state.since?.let {
                 Labelled(R.string.link_since, formatDate(it, "d MMMM yyyy"), TextDirection.Content)
             }
+        }
+    }
+    if (state.unlinkFailed) {
+        ErrorText(stringResource(R.string.link_unlink_failed))
+        Button(onClick = viewModel::unlink, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.action_retry))
         }
     }
     OutlinedButton(

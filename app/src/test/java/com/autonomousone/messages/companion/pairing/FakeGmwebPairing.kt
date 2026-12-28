@@ -18,6 +18,7 @@ class FakeGmwebPairing : AutoCloseable {
     var primaryVerified = true
     var pendingPolls = 1
     var expired = false
+    var pairingCode = "ABCDEFGH23"
     var tamperQr: (JSONObject) -> Unit = {}
     var tamperCertificate: (JSONObject) -> Unit = {}
     /** Applied before the phone signs, so the signature stays good. */
@@ -53,7 +54,7 @@ class FakeGmwebPairing : AutoCloseable {
         return json(
             JSONObject().put("pairingSessionId", "session-1").put("pollSecret", "poll-secret")
                 .put("expiresAt", transcript.getLong("expiresAt")).put("ttlSeconds", 120)
-                .put("pairingCode", "ABCDEFGH23").put("primaryVerified", primaryVerified).put("qr", qr),
+                .put("pairingCode", pairingCode).put("primaryVerified", primaryVerified).put("qr", qr),
         )
     }
 

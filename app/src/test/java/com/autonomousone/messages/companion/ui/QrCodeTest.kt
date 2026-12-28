@@ -6,6 +6,7 @@ import org.junit.Test
 
 /** The phone reads the code with ML Kit, which needs a device; so the modules are pinned here. */
 class QrCodeTest {
+    private val AUTOMATIC_MASK = 2
     private fun rows(code: QrCode) = (0 until code.size).map { y ->
         String(CharArray(code.size) { x -> if (code[x, y]) '#' else '.' })
     }
@@ -22,9 +23,11 @@ class QrCodeTest {
     }
 
     @Test
-    fun theChosenMaskIsOneOfTheEight() {
-        val chosen = rows(QrEncoder.encode(QrFixtures.PAIRING_TEXT))
-        assertTrue((0..7).any { chosen == rows(QrEncoder.encode(QrFixtures.PAIRING_TEXT, it)) })
+    fun theAutomaticMaskOfThePairingTextStaysTheSame() {
+        assertEquals(
+            rows(QrEncoder.encode(QrFixtures.PAIRING_TEXT, AUTOMATIC_MASK)),
+            rows(QrEncoder.encode(QrFixtures.PAIRING_TEXT)),
+        )
     }
 
     @Test(expected = IllegalArgumentException::class)

@@ -855,7 +855,7 @@
     <string name="link_title">Link to phone</string>
     <string name="link_settings_subtitle">Use this device as a tablet for your phone\'s messages</string>
     <string name="link_back">Back</string>
-    <string name="link_open">Phone link</string>
+    <string name="link_open">Link status</string>
     <string name="link_intro">Read and answer your phone\'s messages on this tablet. This tablet\'s own messages stay separate.</string>
     <string name="link_server_address">Server address</string>
     <string name="link_show_code">Show pairing code</string>
@@ -873,8 +873,9 @@
     <string name="link_gateway_turn_off">Turn the gateway off and continue</string>
     <string name="link_turning_off">Turning the gateway off…</string>
     <string name="link_gateway_off_failed">The gateway is still on. Turn it off on the gateway screen.</string>
-    <string name="link_blocked_primary">This device is set up as the primary phone, so it cannot become a linked tablet.</string>
+    <string name="link_blocked_primary">This device is set up as the primary phone, so it cannot become a linked tablet. To link it, first unlink the primary on the Linked devices screen.</string>
     <string name="link_open_gateway">Open gateway settings</string>
+    <string name="link_open_devices">Open Linked devices</string>
     <string name="link_linked_title">Linked to your phone</string>
     <string name="link_server">Server</string>
     <string name="link_since">Linked since</string>

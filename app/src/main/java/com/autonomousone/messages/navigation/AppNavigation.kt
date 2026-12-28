@@ -109,6 +109,10 @@ fun AppNavigation(
     // notification from stacking a duplicate destination.
     LaunchedEffect(pendingNavigation) {
         val target = pendingNavigation ?: return@LaunchedEffect
+        // An SMS conversation cannot be opened without SMS, whoever sent the intent.
+        if (!smsCapable && target is AppLaunchTarget.Conversation) {
+            return@LaunchedEffect onNavigationConsumed()
+        }
 
         navController.currentBackStackEntryFlow.first { entry ->
             val route = entry.destination.route

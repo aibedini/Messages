@@ -30,7 +30,10 @@ class TurnGatewayOffTest {
             .apply()
         assertEquals(LinkBlocker.GATEWAY_ON, CompanionGate.linkBlocker(context))
 
-        CompanionGate.turnGatewayOff(context)
+        var startsWhenCancelled = -1
+        CompanionGate.turnGatewayOff(context) { startsWhenCancelled = (it as FakeAndroidContext).serviceStarts }
+
+        assertEquals("the watchdog is cancelled after the service is told to stop", 1, startsWhenCancelled)
 
         assertNull(CompanionGate.linkBlocker(context))
         assertEquals(1, context.gatewayPrefs().getInt("gateway_consent_version", 0))

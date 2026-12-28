@@ -22,8 +22,15 @@ class AndroidLinkActions(context: Context) : LinkActions {
 
     override suspend fun blocker(): LinkBlocker? = io { CompanionGate.linkBlocker(app) }
 
-    override suspend fun knownServer(): String =
-        io { linkState.serverOrigin ?: GatewayPreferences(app).gmwebServerOrigin }
+    override suspend fun knownServer(): String = io {
+        linkState.serverOrigin
+            ?: screenPrefs().getString(SERVER, null)
+            ?: GatewayPreferences(app).gmwebServerOrigin
+    }
+
+    override fun rememberServer(url: String) = screenPrefs().edit().putString(SERVER, url).apply()
+
+    private fun screenPrefs() = app.getSharedPreferences("link_screen", Context.MODE_PRIVATE)
 
     override suspend fun linkInfo(): LinkInfo = io {
         val issuedAt = linkState.certificate
@@ -38,4 +45,8 @@ class AndroidLinkActions(context: Context) : LinkActions {
     override suspend fun turnGatewayOff() = io { CompanionGate.turnGatewayOff(app) }
 
     private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
+
+    private companion object {
+        const val SERVER = "server"
+    }
 }

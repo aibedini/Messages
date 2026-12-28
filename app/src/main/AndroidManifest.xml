@@ -38,6 +38,10 @@
     <uses-feature
         android:name="android.hardware.camera"
         android:required="false" />
+    <!-- Implied by the location permissions; a tablet without it can still be linked. -->
+    <uses-feature
+        android:name="android.hardware.location"
+        android:required="false" />
 
     <application
         android:name=".MessagesApp"

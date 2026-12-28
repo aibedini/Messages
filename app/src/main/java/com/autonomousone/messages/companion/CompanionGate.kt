@@ -29,13 +29,18 @@ object CompanionGate {
      * cleared here because a stop leaves it set (see [linkBlocker]), and again after the service has
      * stopped, since a reconcile already running may set it once more.
      */
-    suspend fun turnGatewayOff(context: Context) {
+    suspend fun turnGatewayOff(
+        context: Context,
+        cancelWatchdog: (Context) -> Unit = GatewayService::cancelRestartWatchdog,
+    ) {
         val prefs = GatewayPreferences(context)
         prefs.gatewayDesiredEnabled = false
         prefs.isEnabled = false
         // A queued retry of an earlier refused start would turn it back on.
         runCatching { WorkManager.getInstance(context).cancelUniqueWork(GatewayStartDeferral.WORK_NAME) }
         runCatching { GatewayService.stopGateway(context) }
+        // An alarm armed by an earlier death of the service would start it again.
+        runCatching { cancelWatchdog(context) }
         withTimeoutOrNull(STOP_TIMEOUT_MS) { while (GatewayService.isServiceRunning) delay(100) }
         prefs.isEnabled = false
     }

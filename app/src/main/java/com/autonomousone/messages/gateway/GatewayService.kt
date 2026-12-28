@@ -193,6 +193,19 @@ class GatewayService : Service() {
             }.isSuccess
         }
 
+        private const val RESTART_REQUEST_CODE = 2002
+
+        /** Drops the restart alarm [scheduleRestartWatchdog] may have left armed. */
+        fun cancelRestartWatchdog(context: Context) {
+            val restart = Intent(context, GatewayService::class.java).apply { action = ACTION_START }
+            val pending = PendingIntent.getForegroundService(
+                context, RESTART_REQUEST_CODE, restart,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            ) ?: return
+            context.getSystemService(AlarmManager::class.java)?.cancel(pending)
+            pending.cancel()
+        }
+
         fun stopGateway(context: Context) {
             val intent = Intent(context, GatewayService::class.java).apply {
                 action = ACTION_STOP
@@ -668,7 +681,7 @@ class GatewayService : Service() {
                 action = ACTION_START
             }
             val pi = PendingIntent.getForegroundService(
-                this, 2002, restart,
+                this, RESTART_REQUEST_CODE, restart,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val triggerAt = SystemClock.elapsedRealtime() + WATCHDOG_DELAY_MS

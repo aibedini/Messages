@@ -26,6 +26,8 @@ interface LinkActions {
     fun pair(serverUrl: String): Flow<PairingStage>
     suspend fun blocker(): LinkBlocker?
     suspend fun knownServer(): String
+    /** Keeps the typed address for the next visit. Does not block. */
+    fun rememberServer(url: String)
     suspend fun linkInfo(): LinkInfo
     suspend fun unlink()
     suspend fun resumeUnlink()
@@ -46,7 +48,7 @@ sealed interface LinkUiState {
 
     data class Working(val verifying: Boolean) : LinkUiState
     data class Code(val qrText: String, val code: String, val expiresAt: Long) : LinkUiState
-    data class Linked(val server: String?, val since: Long?) : LinkUiState
+    data class Linked(val server: String?, val since: Long?, val unlinkFailed: Boolean = false) : LinkUiState
     data class Unlinking(val failed: Boolean = false) : LinkUiState
 }
 
@@ -66,6 +68,9 @@ class LinkToPhoneViewModel(private val actions: LinkActions) : ViewModel() {
     val state: StateFlow<LinkUiState> = mutable.asStateFlow()
 
     private var pairing: Job? = null
+    private var shown = true
+    private var unlinkRunning = false
+    private var resumed = false
 
     init {
         viewModelScope.launch {
@@ -76,17 +81,23 @@ class LinkToPhoneViewModel(private val actions: LinkActions) : ViewModel() {
             actions.status.collect { status ->
                 when (status) {
                     LinkStatus.LINKED -> {
-                        val info = actions.linkInfo()
-                        if (actions.status.value == LinkStatus.LINKED) {
-                            mutable.value = LinkUiState.Linked(info.server, info.since)
-                        }
+                        resumed = false
+                        if (!unlinkRunning) showLinked()
                     }
                     LinkStatus.UNLINKING -> {
                         pairing?.cancel()
-                        // A failure already reported for this unlink must stay.
                         if (mutable.value !is LinkUiState.Unlinking) mutable.value = LinkUiState.Unlinking()
+                        // Left unfinished by an earlier run: nothing here would ever finish it. One
+                        // that is running elsewhere makes this wait for it.
+                        if (!unlinkRunning && !resumed) {
+                            resumed = true
+                            retryUnlink()
+                        }
                     }
-                    LinkStatus.NONE -> if (pairing?.isActive != true) showIdle()
+                    LinkStatus.NONE -> {
+                        resumed = false
+                        if (pairing?.isActive != true) showIdle()
+                    }
                 }
             }
         }
@@ -101,6 +112,7 @@ class LinkToPhoneViewModel(private val actions: LinkActions) : ViewModel() {
         val url = address.trim()
         if (url.isEmpty() || actions.status.value != LinkStatus.NONE) return
         pairing?.cancel()
+        actions.rememberServer(url)
         mutable.value = LinkUiState.Working(verifying = false)
         pairing = viewModelScope.launch {
             actions.pair(url).collect { stage ->
@@ -119,6 +131,17 @@ class LinkToPhoneViewModel(private val actions: LinkActions) : ViewModel() {
                 }
             }
         }
+    }
+
+    fun onShown() {
+        shown = true
+    }
+
+    /** The screen is gone (not merely rotated). */
+    fun onLeft() {
+        shown = false
+        address.trim().takeIf { it.isNotEmpty() }?.let(actions::rememberServer)
+        cancel()
     }
 
     /** Gives up on an attempt in progress; does nothing otherwise. */
@@ -144,7 +167,7 @@ class LinkToPhoneViewModel(private val actions: LinkActions) : ViewModel() {
             when (val blocker = actions.blocker()) {
                 null -> {
                     mutable.value = LinkUiState.Setup()
-                    start()
+                    if (shown) start()
                 }
                 else -> mutable.value = LinkUiState.Blocked(blocker, turnOffFailed = true)
             }
@@ -155,10 +178,35 @@ class LinkToPhoneViewModel(private val actions: LinkActions) : ViewModel() {
 
     fun retryUnlink() = end { actions.resumeUnlink() }
 
+    /** Whatever the attempt did, the link status says where it left the tablet. */
     private fun end(block: suspend () -> Unit) {
+        if (unlinkRunning) return
+        unlinkRunning = true
+        // One attempt is enough: a failed one is retried by the user, not by the status collector.
+        resumed = true
         viewModelScope.launch {
-            if (actions.status.value == LinkStatus.UNLINKING) mutable.value = LinkUiState.Unlinking()
-            if (!attempt(block)) mutable.value = LinkUiState.Unlinking(failed = true)
+            when (val current = mutable.value) {
+                is LinkUiState.Linked -> mutable.value = current.copy(unlinkFailed = false)
+                is LinkUiState.Unlinking -> mutable.value = LinkUiState.Unlinking()
+                else -> Unit
+            }
+            try {
+                attempt(block)
+            } finally {
+                unlinkRunning = false
+            }
+            when (actions.status.value) {
+                LinkStatus.UNLINKING -> mutable.value = LinkUiState.Unlinking(failed = true)
+                LinkStatus.LINKED -> showLinked(unlinkFailed = true)
+                LinkStatus.NONE -> showIdle()
+            }
+        }
+    }
+
+    private suspend fun showLinked(unlinkFailed: Boolean = false) {
+        val info = actions.linkInfo()
+        if (actions.status.value == LinkStatus.LINKED) {
+            mutable.value = LinkUiState.Linked(info.server, info.since, unlinkFailed)
         }
     }
 
@@ -174,6 +222,7 @@ class LinkToPhoneViewModel(private val actions: LinkActions) : ViewModel() {
     private suspend fun showIdle(failure: PairingFailure? = null) {
         val blocker = actions.blocker()
         if (actions.status.value != LinkStatus.NONE || pairing?.isActive == true) return
+        if ((mutable.value as? LinkUiState.Blocked)?.turningOff == true) return
         mutable.value = if (blocker != null) LinkUiState.Blocked(blocker) else LinkUiState.Setup(failure)
     }
 }
