@@ -238,7 +238,10 @@ class PhoneMirrorSync(
             if (blockedUntil?.let { elapsed() < it } == true) return stopped
             mutable.update { it.copy(syncing = true) }
             mirror = Mirror(store, barrier, session.deviceId)
-            val keySync = KeySync(session.api, session.grants, mirror, keys, keyTimeoutMs)
+            val keySync = KeySync(
+                session.api, session.grants, mirror, keys, keyTimeoutMs,
+                session.pinned.trustSequence, onAccessMoved = ::accessStale,
+            )
             val drained = drain(session, mirror, keySync)
             mutable.update {
                 it.copy(
@@ -249,7 +252,9 @@ class PhoneMirrorSync(
                 )
             }
             val more = drained.moreToDo
-            return Pass(SyncOutcome(drained.incoming, caughtUp = !more, moreToDo = more))
+            // Keys that did not come leave rows locked with nothing to announce them: run again.
+            val keysWaiting = drained.keyError == SyncError.NETWORK || drained.keyError == SyncError.SERVER
+            return Pass(SyncOutcome(drained.incoming, caughtUp = !more && !keysWaiting, moreToDo = more))
         } catch (e: CancellationException) {
             throw e
         } catch (e: SyncRevoked) {
@@ -280,8 +285,7 @@ class PhoneMirrorSync(
 
     private suspend fun drain(session: SyncSession, mirror: Mirror, keySync: KeySync): Drained {
         if (store.meta(LINKED_AT) == null) mirror.write { putMeta(MirrorMeta(LINKED_AT, clock().toString())) }
-        val readsContacts = readAccess(session, mirror)?.contains(SyncSession.CONTACTS_READ) ?: session.readsContacts
-        followContactsAccess(mirror, readsContacts)
+        var readsContacts = session.readsContacts
         // Without the permission nothing of the phone book is stored, readable or not.
         val kept: (List<MirrorEvent>) -> List<MirrorEvent> = { events ->
             if (readsContacts) events else events.filterNot { it.event.type in MirrorProjector.CONTACT_TYPES }
@@ -299,9 +303,13 @@ class PhoneMirrorSync(
             }
             mutable.update { it.copy(keysDegraded = keyError != null) }
         }
+        // Keys first: a grant signed after "Manage" says that the access has to be read now.
         refreshKeys()
+        readAccess(session, mirror)?.let { readsContacts = SyncSession.CONTACTS_READ in it }
+        followContactsAccess(mirror, readsContacts)
 
-        val unreadableBefore = { session.historyFrom.takeIf { keyError == null } }
+        // Off only while the keys cannot be read; one grant that does not install changes nothing.
+        val unreadableBefore = { session.historyFrom?.minus(CLOCK_SKEW_MS)?.takeIf { keySync.complete } }
         val snapshot = SnapshotBootstrap(session.api, mirror, keys, refreshKeys, kept, unreadableBefore) { rows ->
             mutable.update { it.copy(firstSyncRows = rows) }
         }
@@ -329,6 +337,13 @@ class PhoneMirrorSync(
                 if (++restarts > MAX_RESTARTS) throw SyncFailure(SyncError.SERVER)
             }
         }
+        // A grant in the messages showed a change after the access was read.
+        if (keySync.accessMoved && accessReadAt == null) {
+            readAccess(session, mirror)?.let {
+                readsContacts = SyncSession.CONTACTS_READ in it
+                followContactsAccess(mirror, readsContacts)
+            }
+        }
         if (readsContacts) loadContacts(session.api, mirror)
         return Drained(arrivals(mirror, prune = true), keyError)
     }
@@ -348,15 +363,14 @@ class PhoneMirrorSync(
         val array = page.optJSONArray("statements") ?: return null
         val statements = (0 until array.length()).mapNotNull(array::optJSONObject)
         accessReadAt = elapsed()
-        val granted = AccessStatements.newest(statements, session.pinned, after)
-        val newest = statements.maxOfOrNull { it.optLong("trustSequence") } ?: 0
-        if (granted != null || newest > after) {
-            mirror.write {
-                if (granted != null) saveAccess(session.deviceId, granted)
-                putMeta(MirrorMeta(ACCESS_AFTER, maxOf(after, newest).toString()))
-            }
+        // Only what the phone signed moves the mark: the relay's own numbers are not signed, and one
+        // made up, or a statement held back, must not hide what comes later. The route has no pages.
+        val change = AccessStatements.newest(statements, session.pinned, after) ?: return null
+        mirror.write {
+            saveAccess(session.deviceId, change.capabilities)
+            putMeta(MirrorMeta(ACCESS_AFTER, change.trustSequence.toString()))
         }
-        return granted
+        return change.capabilities
     }
 
     /** Contacts gained are loaded; contacts taken away are deleted, with what was waiting to load. */

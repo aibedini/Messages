@@ -393,7 +393,7 @@ class PhoneMirrorSyncTest {
 
         server.keyring.clear()
         server.intercept = { if (it == "keyring") ApiResult.Http(503, null, null) else null }
-        assertTrue(run().caughtUp)
+        assertFalse(run().caughtUp)
         assertTrue(sync.state.value.keysDegraded)
         assertNull(sync.state.value.error)
     }
@@ -997,6 +997,64 @@ class PhoneMirrorSyncTest {
         assertEquals("never more than a tablet may hold", setOf("READ_MESSAGES", "SEND_MESSAGES"), granted)
     }
 
+    @Test fun aSequenceTheServerMadeUpDoesNotHideTheStatementsThatFollow() {
+        bootstrapped()
+        val unsigned = phone.accessChange(9, "READ_MESSAGES")
+        unsigned.put("trustSequence", Long.MAX_VALUE).getJSONObject("payload").put("trustSequence", 1L shl 50)
+        server.statements += unsigned
+        elapsed += 5 * 60_000
+        run()
+        assertNull(granted)
+
+        server.statements += phone.accessChange(9, "READ_MESSAGES")
+        elapsed += 5 * 60_000
+        run()
+        assertEquals(setOf("READ_MESSAGES"), granted)
+    }
+
+    @Test fun aStatementHeldBackAndDeliveredLaterStillCounts() {
+        bootstrapped()
+        server.statements += phone.accessChange(12, "READ_MESSAGES", device = "tablet-other")
+        elapsed += 5 * 60_000
+        run()
+        server.statements += phone.accessChange(10, "READ_MESSAGES")
+        elapsed += 5 * 60_000
+        run()
+        assertEquals(setOf("READ_MESSAGES"), granted)
+    }
+
+    @Test fun aGrantOfALaterSequenceHasTheAccessReadAtOnce() {
+        bootstrapped()
+        server.statements += phone.accessChange(9, "READ_MESSAGES")
+        server.keyring += phone.historyGrantAt(9, "history-9")
+        server.calls.clear()
+        run()
+        assertEquals(1, statementReads())
+        assertEquals(setOf("READ_MESSAGES"), granted)
+
+        // Also one that comes with the messages.
+        server.statements += phone.accessChange(11, "READ_MESSAGES", "SEND_MESSAGES")
+        server.events += phone.historyGrantAt(11, "history-11")
+        server.calls.clear()
+        run()
+        assertEquals(1, statementReads())
+        assertEquals(setOf("READ_MESSAGES", "SEND_MESSAGES"), granted)
+
+        server.calls.clear()
+        run()
+        assertEquals("the same sequence again changes nothing", 0, statementReads())
+    }
+
+    @Test fun keysThatCouldNotBeFetchedAreTriedAgain() {
+        bootstrapped()
+        for (failure in listOf(ApiResult.Network(java.io.IOException()), ApiResult.Http(503, null, null))) {
+            server.intercept = { if (it == "keyring") failure else null }
+            assertFalse(run().caughtUp)
+        }
+        server.intercept = { null }
+        assertTrue(run().caughtUp)
+    }
+
     /** A row sealed with keys this tablet is never given, dated [dateMs]. */
     private fun sealedAway(other: FakePhone, id: String, dateMs: Long, conversation: String) =
         other.message(id, dateMs, conversation = conversation).copy(sortKey = dateMs)
@@ -1043,8 +1101,43 @@ class PhoneMirrorSyncTest {
         rowsAroundTheLink()
         grantKeys()
         server.intercept = { if (it == "keyring") ApiResult.Http(503, null, null) else null }
-        assertTrue(run().caughtUp)
+        assertFalse(run().caughtUp)
         assertEquals(true, message("old-beside")?.locked)
+    }
+
+    @Test fun aRowJustBeforeTheLinkIsKeptForTheClockDifference() {
+        historyFrom = LINKED_AT
+        server.row(sealedAway(FakePhone("earlier"), "near", LINKED_AT - 4 * 60_000, "near"))
+        server.row(sealedAway(FakePhone("earlier").also { it.sequence = 10 }, "far", LINKED_AT - 6 * 60_000, "far"))
+        grantKeys()
+        assertTrue(run().caughtUp)
+        assertEquals(true, message("near")?.locked)
+        assertNull(message("far"))
+    }
+
+    @Test fun aKeyGrantedWhileTheSnapshotStartsIsAskedForBeforeARowIsLeftOut() {
+        historyFrom = LINKED_AT
+        val late = FakePhone("late").also { it.sequence = 100 }
+        server.row(sealedAway(late, "old", LINKED_AT - HOUR, "c1"))
+        grantKeys()
+        server.intercept = {
+            if (it == "start") {
+                server.keyring += late.grantsFor(phone.tablet)
+            }
+            null
+        }
+        assertTrue(run().caughtUp)
+        assertEquals("body-old", message("old")?.body)
+    }
+
+    @Test fun oneRejectedGrantDoesNotKeepTheOldHistory() {
+        historyFrom = LINKED_AT
+        rowsAroundTheLink()
+        grantKeys()
+        server.keyring += phone.historyGrant().copy(ciphertext = "AAAA")
+        assertTrue(run().caughtUp)
+        assertTrue(sync.state.value.keysDegraded)
+        assertNull(message("old-alone"))
     }
 
     @Test fun onlyAFromNowOnCertificateSetsABoundary() {
@@ -1078,7 +1171,7 @@ class PhoneMirrorSyncTest {
             null
         }
         val outcome = sync.sync("a")
-        assertTrue(outcome.caughtUp)
+        assertFalse(outcome.caughtUp)
         assertEquals(listOf("m1"), ids(outcome))
         assertTrue(sync.state.value.keysDegraded)
     }

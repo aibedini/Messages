@@ -17,6 +17,12 @@ internal class FakePhone(private val keys: String = "1") {
     var sequence = 0L
 
     fun historyGrant() = tablet.history(history).at("g-history")
+
+    /** This phone's message keys, granted to another tablet's [to]. */
+    fun grantsFor(to: CryptoFixtures.Tablet) = listOf(
+        to.history(history, keyId = "history-$keys").at("g-history"),
+        to.keyring(account, keyId = "key-$keys").at("g-account"),
+    )
     fun accountGrant() = tablet.keyring(account).at("g-account")
 
     private val book = MessageCrypto.randomKey()

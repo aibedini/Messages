@@ -20,7 +20,18 @@ internal class KeySync(
     private val mirror: Mirror,
     private val keys: MirrorKeyStore,
     private val timeoutMs: Long,
+    /** The trust sequence of the link; a grant above it was signed after an access change. */
+    private val linkTrustSequence: Long,
+    private val onAccessMoved: () -> Unit,
 ) {
+    /** True once a grant of a newer state of the access was installed. */
+    var accessMoved = false
+        private set
+
+    /** True when the last [refresh] read every grant there is, whether or not each installed. */
+    var complete = false
+        private set
+
     /** True once a grant could not be installed. */
     var degraded = false
         private set
@@ -32,12 +43,18 @@ internal class KeySync(
     private var bounded = false
 
     suspend fun refresh() {
+        complete = false
         bounded = !keys.isEmpty()
         // Both are read whatever the first one holds; a grant that cannot be installed is reported
         // once everything else is in.
         val keyringRejected = keyring()
         val grantsRejected = grants()
-        if (keyringRejected || grantsRejected) throw SyncFailure(SyncError.KEYS)
+        complete = true
+        if (keyringRejected || grantsRejected) {
+            // The cursors have passed it, so a later refresh in this pass would not see it again.
+            degraded = true
+            throw SyncFailure(SyncError.KEYS)
+        }
     }
 
     /** For a server that was restored: its sequences can be lower than the stored cursors. */
@@ -135,7 +152,13 @@ internal class KeySync(
                 if (sequence != null) {
                     val highest = meta(TRUST_SEQUENCE)?.toLong() ?: 0
                     if (sequence < highest) return@write
-                    if (sequence > highest) putMeta(MirrorMeta(TRUST_SEQUENCE, sequence.toString()))
+                    if (sequence > highest) {
+                        putMeta(MirrorMeta(TRUST_SEQUENCE, sequence.toString()))
+                        if (sequence > linkTrustSequence) {
+                            accessMoved = true
+                            onAccessMoved()
+                        }
+                    }
                 }
                 // Marked before the key is stored: a death in between must not skip the walk.
                 if (!keys.has(key.kind, key.keyId)) {

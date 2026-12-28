@@ -13,8 +13,11 @@ import org.json.JSONObject
 object AccessStatements {
     private const val CHANGED = "DEVICE_CAPABILITIES_CHANGED"
 
-    /** The capabilities of the newest statement for [pinned] signed after [after], or null. */
-    fun newest(statements: List<JSONObject>, pinned: PinnedPrimary, after: Long): Set<String>? =
+    /** What one signed statement gives, and the sequence the phone signed it at. */
+    data class Change(val trustSequence: Long, val capabilities: Set<String>)
+
+    /** The newest statement for [pinned] signed after [after], or null. */
+    fun newest(statements: List<JSONObject>, pinned: PinnedPrimary, after: Long): Change? =
         statements
             .mapNotNull { it.optJSONObject("payload") }
             .filter {
@@ -22,7 +25,10 @@ object AccessStatements {
                     (it.safeInteger("trustSequence") ?: 0) > maxOf(after, pinned.trustSequence)
             }
             .sortedByDescending { it.safeInteger("trustSequence") }
-            .firstNotNullOfOrNull { statement -> capabilities(statement).takeIf { signed(statement, pinned) } }
+            .firstNotNullOfOrNull { statement ->
+                val sequence = statement.safeInteger("trustSequence")
+                if (sequence == null || !signed(statement, pinned)) null else Change(sequence, capabilities(statement))
+            }
 
     private fun signed(statement: JSONObject, pinned: PinnedPrimary): Boolean = runCatching {
         P256.verify(

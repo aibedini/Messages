@@ -69,8 +69,11 @@ tablet even without the Contacts permission. The permission adds the phone's con
 ## Changing what the tablet may read
 
 On the phone, open **Settings** → **Linked devices** and choose **Manage** on the tablet.
-The tablet follows within a few minutes, when the app is opened again, or right after the
-server refuses something. It follows only what the phone signed.
+The tablet looks for the change when it syncs, at most once every 5 minutes: at the next
+new message, or with the background check that runs about every 15 minutes, so a removal
+with no new message can take 15 minutes, and longer while the tablet sleeps deeply. It
+looks at once when the app is opened again, when the server refuses something, and when a
+new key arrives for an added category. It follows only what the phone signed.
 
 | Change | On the tablet |
 |---|---|

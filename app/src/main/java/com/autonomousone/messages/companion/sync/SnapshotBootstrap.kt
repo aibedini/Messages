@@ -31,6 +31,8 @@ internal class SnapshotBootstrap(
         var token = store.meta(TOKEN)
         var cursor = store.meta(CURSOR)
         var pagesSinceRefresh = 0
+        // Since this load began, so that a key granted just before it is not missed.
+        var refreshed = false
         while (true) {
             val first = token == null || cursor == null
             val result = if (first) api.snapshotStart(PAGE) else api.snapshotNext(token!!, cursor!!, PAGE)
@@ -76,14 +78,22 @@ internal class SnapshotBootstrap(
             if (++pagesSinceRefresh >= KEY_REFRESH_PAGES && decoded.any { it.payload == null }) {
                 pagesSinceRefresh = 0
                 refreshKeys()
+                refreshed = true
                 decoded = SyncWire.decrypt(keys, events)
             }
-            val since = unreadableBefore()
+            var since = unreadableBefore()
+            fun neverOpens(row: MirrorEvent) = since?.let {
+                row.payload == null && row.event in history && (row.event.sortKey ?: 0) < it
+            } == true
+            if (!refreshed && decoded.any(::neverOpens)) {
+                refreshKeys()
+                refreshed = true
+                decoded = SyncWire.decrypt(keys, events)
+                since = unreadableBefore()
+            }
             // A conversation with nothing else left is then not stored either: its own row is one of
             // these, and only a stored message would create it.
-            val stored = kept(decoded).filterNot { (event, payload) ->
-                since != null && payload == null && event in history && (event.sortKey ?: 0) < since
-            }
+            val stored = kept(decoded).filterNot(::neverOpens)
             mirror.write {
                 if (first) replaceWithSnapshot(stored, meta) else applyPage(stored, meta, null)
             }
