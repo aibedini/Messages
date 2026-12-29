@@ -111,4 +111,16 @@ class ScheduledSendGateTest {
         assertEquals("interrupted_after_submit", GatewayScheduler.REASON_INTERRUPTED_AFTER_SUBMIT)
         assertEquals(3, GatewayScheduler.MAX_SEND_ATTEMPTS)
     }
+
+    @Test
+    fun aLinkedTabletNeverSendsAScheduledEntry() {
+        assertEquals(
+            GatewayScheduler.ScheduledSendGate.Decision.SkipLinkedTablet,
+            GatewayScheduler.ScheduledSendGate.decide(entry(), linkedTablet = true),
+        )
+        assertEquals(
+            GatewayScheduler.ScheduledSendGate.Decision.SkipNotScheduled,
+            GatewayScheduler.ScheduledSendGate.decide(entry(status = "sent"), linkedTablet = true),
+        )
+    }
 }

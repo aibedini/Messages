@@ -1,5 +1,6 @@
 package com.autonomousone.messages.messaging
 
+import com.autonomousone.messages.companion.CompanionState
 import android.content.Context
 import android.provider.Telephony
 import com.autonomousone.messages.data.ProviderRead
@@ -87,6 +88,13 @@ object HistoryUploader {
         onProgress: suspend (HistorySyncProgress) -> Unit,
     ): HistorySyncResult = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
+        if (CompanionState.get(appContext).isCompanion) {
+            return@withContext HistorySyncResult(
+                outcome = HistorySyncOutcome.NOT_READY,
+                progress = HistorySyncProgress(),
+                errorCode = "LINKED_TABLET",
+            )
+        }
         val gateway = GatewayPreferences(appContext)
         val readiness = HistorySyncProtocol.uploadReadiness(
             hasConsent = gateway.hasGatewayConsent,

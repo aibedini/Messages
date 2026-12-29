@@ -192,7 +192,12 @@ class EventUploader(
                 when (uploadBatch(claimed)) {
                     Outcome.ALL_ACKED -> {
                         attempt = 0
-                        if (claimed.any { it.priority == GatewayEventOutboxEntity.PRIORITY_BACKFILL }) {
+                        // Contacts share the history rows' priority but ask for no more history.
+                        if (claimed.any {
+                                it.priority == GatewayEventOutboxEntity.PRIORITY_BACKFILL &&
+                                    it.source != GatewayEventOutboxEntity.SOURCE_RECONCILIATION
+                            }
+                        ) {
                             com.autonomousone.messages.data.TelephonySyncCoordinator.get(appContext)
                                 .requestCloudBackfillForLinkedDevice("outbox-drain")
                         }

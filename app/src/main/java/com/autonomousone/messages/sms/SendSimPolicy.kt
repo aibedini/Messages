@@ -211,6 +211,10 @@ object SendSimPreferencePolicy {
         data object UsePlatformDefault : Decision
     }
 
+    /** False only for a send that has no conversation preference to read and names no line. */
+    fun hasSomethingToApply(threadId: Long, assertedRef: String?): Boolean =
+        threadId > 0L || assertedRef != null
+
     /**
      * @param conversationPreferredRef the conversation's stored `simRef`, or null/blank when it has
      *   none.
@@ -263,9 +267,9 @@ object SendSimPreferencePolicy {
                 else -> when (assertedAssertion) {
                     is Assertion.Resolved -> Decision.Send(assertedAssertion.subscriptionId)
                     Assertion.NotActive -> Decision.Blocked(Block.ASSERTED_SIM_UNAVAILABLE)
-                    // An unreadable inventory is not proof the asserted line is gone, so this falls
-                    // back to the default rather than refusing a send the app cannot disprove.
-                    Assertion.InventoryUnavailable, null -> Decision.UsePlatformDefault
+                    // The request named a line. With the inventory unreadable it cannot be found, and
+                    // the default may be the other SIM.
+                    Assertion.InventoryUnavailable, null -> Decision.Blocked(Block.ASSERTED_SIM_UNAVAILABLE)
                 }
             }
         }

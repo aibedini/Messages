@@ -29,6 +29,16 @@ import com.autonomousone.messages.ui.screens.RecentlyDeletedScreen
 import com.autonomousone.messages.ui.screens.SettingsScreen
 import com.autonomousone.messages.ui.screens.SplashScreen
 import com.autonomousone.messages.ui.screens.StarredMessagesScreen
+import com.autonomousone.messages.onboarding.DeviceSms
+import android.content.Context
+import com.autonomousone.messages.companion.CompanionState
+import com.autonomousone.messages.companion.data.PhoneMirrorDatabase
+import com.autonomousone.messages.companion.notify.phoneTargetAllowed
+import com.autonomousone.messages.companion.ui.PhoneSpaceStore
+import com.autonomousone.messages.companion.ui.spaceFor
+import com.autonomousone.messages.companion.ui.Space
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun AppNavigation(
@@ -44,16 +54,22 @@ fun AppNavigation(
     val navController = rememberNavController()
     val context = LocalContext.current
     val externalComposeResolver = remember(context) { ExternalComposeResolver(context) }
+    val smsCapable = remember(context) { DeviceSms.isCapable(context) }
 
     // External share/send payload: resolve against the Room conversation
     // projection off-main, then route ONCE with the body as a DRAFT.
     pendingShare?.let { share ->
         LaunchedEffect(share) {
+            // Nothing can be composed here without SMS.
+            if (!smsCapable) return@LaunchedEffect onShareConsumed()
+
             navController.currentBackStackEntryFlow.first { entry ->
                 val route = entry.destination.route
-                route == Screen.Home.route || route?.startsWith("conversation/") == true
+                route == Screen.Home.route || route?.startsWith("conversation/") == true ||
+                    route == Screen.PhoneThread.route
             }
 
+            if (isLinked(context)) PhoneSpaceStore.get(context).select(Space.TABLET)
             when (val target = externalComposeResolver.resolve(share.phone, share.text)) {
                 is ExternalComposeTarget.ExistingConversation -> {
                     // popUpTo(Home) replaces any currently open chat instead
@@ -104,11 +120,38 @@ fun AppNavigation(
     // notification from stacking a duplicate destination.
     LaunchedEffect(pendingNavigation) {
         val target = pendingNavigation ?: return@LaunchedEffect
+        // An SMS conversation cannot be opened without SMS, whoever sent the intent.
+        if (!smsCapable && target is AppLaunchTarget.Conversation) {
+            return@LaunchedEffect onNavigationConsumed()
+        }
 
+        // The link's targets open over any screen; the others wait for one they can return from.
+        val ofTheLink = target is AppLaunchTarget.PhoneConversation || target == AppLaunchTarget.PhoneLinkScreen
         navController.currentBackStackEntryFlow.first { entry ->
             val route = entry.destination.route
-            route == Screen.Home.route || route?.startsWith("conversation/") == true ||
-                route?.startsWith("evechat") == true
+            if (ofTheLink) route != null && route != "splash"
+            else route == Screen.Home.route || route?.startsWith("conversation/") == true ||
+                route?.startsWith("evechat") == true || route == Screen.PhoneThread.route
+        }
+
+        // Back from the thread lands on the tab it belongs to.
+        if (target !is AppLaunchTarget.PhoneConversation) {
+            spaceFor(target, isLinked(context))?.let { PhoneSpaceStore.get(context).select(it) }
+        }
+
+        if (target is AppLaunchTarget.PhoneConversation && isMirrored(context, target.conversationId)) {
+            PhoneSpaceStore.get(context).select(Space.PHONE)
+            val current = navController.currentBackStackEntry?.arguments?.getString("conversationId")
+            if (current != target.conversationId) {
+                navController.navigate(Screen.PhoneThread.createRoute(target.conversationId)) {
+                    popUpTo(Screen.Home.route) { inclusive = false }
+                    launchSingleTop = true
+                }
+            }
+        }
+
+        if (target == AppLaunchTarget.PhoneLinkScreen) {
+            navController.navigate(Screen.LinkToPhone.route) { launchSingleTop = true }
         }
 
         if (target is AppLaunchTarget.SupportConversation) {
@@ -182,6 +225,12 @@ fun AppNavigation(
             )
         }
 
+        composable(Screen.LinkToPhone.route) {
+            com.autonomousone.messages.companion.ui.LinkToPhoneScreen(
+                navController = navController
+            )
+        }
+
         composable(
             Screen.Home.route,
             // v2.6.8 motion polish: leaving Home is just a quick fade — the
@@ -190,12 +239,41 @@ fun AppNavigation(
             exitTransition = { fadeOut(tween(90)) },
             popEnterTransition = { fadeIn(tween(140)) }
         ) {
-            HomeScreen(
-                hasPermission = hasPermission,
-                isDefaultSmsApp = isDefaultSmsApp,
-                onRequestDefaultApp = onRequestDefaultApp,
-                onRequestPermissions = onRequestPermissions,
-                navController = navController
+            if (com.autonomousone.messages.companion.ui.rememberIsLinked()) {
+                com.autonomousone.messages.companion.ui.MessagesSpaceHost(
+                    navController = navController,
+                    smsCapable = smsCapable,
+                ) { tabs ->
+                    HomeScreen(
+                        hasPermission = hasPermission,
+                        isDefaultSmsApp = isDefaultSmsApp,
+                        onRequestDefaultApp = onRequestDefaultApp,
+                        onRequestPermissions = onRequestPermissions,
+                        navController = navController,
+                        spaceTabs = tabs
+                    )
+                }
+            } else if (smsCapable) {
+                HomeScreen(
+                    hasPermission = hasPermission,
+                    isDefaultSmsApp = isDefaultSmsApp,
+                    onRequestDefaultApp = onRequestDefaultApp,
+                    onRequestPermissions = onRequestPermissions,
+                    navController = navController
+                )
+            } else {
+                // Home reads the SMS provider, which this device may not have.
+                com.autonomousone.messages.ui.screens.NoSmsHomeScreen(navController = navController)
+            }
+        }
+
+        composable(
+            route = Screen.PhoneThread.route,
+            arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            com.autonomousone.messages.companion.ui.PhoneThreadScreen(
+                navController = navController,
+                conversationId = Screen.cleanArg(backStackEntry.arguments?.getString("conversationId"))
             )
         }
 
@@ -616,4 +694,16 @@ private fun MessageDetailsRoute(
             }
         }
     )
+}
+
+/** Without a link nothing is remembered about tabs, so that a new link opens on the phone's. */
+private suspend fun isLinked(context: Context): Boolean =
+    withContext(Dispatchers.IO) { CompanionState.get(context).isLinked }
+
+/** The activity is exported, so a conversation is opened only if this tablet's mirror has it. */
+private suspend fun isMirrored(context: Context, conversationId: String): Boolean = withContext(Dispatchers.IO) {
+    val linked = CompanionState.get(context).isLinked
+    // Without a link the mirror is not even opened.
+    val row = if (linked) PhoneMirrorDatabase.get(context).dao().conversation(conversationId) else null
+    phoneTargetAllowed(linked, row)
 }

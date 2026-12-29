@@ -5,6 +5,7 @@ import java.math.BigInteger
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.KeyStore
+import java.security.PrivateKey
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
@@ -22,7 +23,7 @@ object CommandCrypto {
             .mapIndexed { index, value -> if (index == 0) value else Base64.getEncoder().encodeToString(value.toByteArray()) }
             .joinToString("\n").toByteArray()
 
-    private fun hkdf(shared: ByteArray, info: ByteArray): ByteArray {
+    internal fun deriveKey(shared: ByteArray, info: ByteArray): ByteArray {
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(ByteArray(32), "HmacSHA256"))
         val prk = mac.doFinal(shared)
@@ -33,7 +34,20 @@ object CommandCrypto {
         } finally { prk.fill(0) }
     }
 
-    fun decrypt(envelopeBytes: ByteArray, type: String, idempotencyKey: String): ByteArray {
+    fun decrypt(envelopeBytes: ByteArray, type: String, idempotencyKey: String): ByteArray =
+        decryptWith({
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .getKey(DeviceIdentity.ALIAS_OP_ENCRYPTION, null) as? PrivateKey
+                ?: error("operational encryption key unavailable")
+        }, envelopeBytes, type, idempotencyKey)
+
+    /** [decrypt] without the Keystore; [privateKey] is asked for only once the envelope parsed. */
+    internal fun decryptWith(
+        privateKey: () -> PrivateKey,
+        envelopeBytes: ByteArray,
+        type: String,
+        idempotencyKey: String
+    ): ByteArray {
         val envelope = JSONObject(String(envelopeBytes, Charsets.UTF_8))
         require(envelope.optInt("v") == 1 && envelope.optString("kind") == "command")
         val raw = Base64.getDecoder().decode(envelope.getString("ephemeralPublicKey"))
@@ -43,14 +57,11 @@ object CommandCrypto {
         val publicKey = KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(
             ECPoint(BigInteger(1, raw.copyOfRange(1, 33)), BigInteger(1, raw.copyOfRange(33, 65))), parameters
         ))
-        val privateKey = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-            .getKey(DeviceIdentity.ALIAS_OP_ENCRYPTION, null) as? java.security.PrivateKey
-            ?: error("operational encryption key unavailable")
         val shared = KeyAgreement.getInstance("ECDH").run {
-            init(privateKey); doPhase(publicKey, true); generateSecret()
+            init(privateKey()); doPhase(publicKey, true); generateSecret()
         }
         val aad = binding(type, idempotencyKey)
-        val key = hkdf(shared, aad)
+        val key = deriveKey(shared, aad)
         shared.fill(0)
         return try {
             val iv = Base64.getDecoder().decode(envelope.getString("iv"))

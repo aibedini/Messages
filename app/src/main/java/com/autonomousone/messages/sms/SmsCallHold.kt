@@ -18,6 +18,7 @@ import com.autonomousone.messages.data.SendSegmentDao
 import com.autonomousone.messages.data.SendSegmentEntity
 import com.autonomousone.messages.data.TelephonySyncCoordinator
 import com.autonomousone.messages.utils.DiagnosticLog
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 /**
@@ -75,6 +76,12 @@ object SmsCallHoldPolicy {
      */
     fun sendingLine(explicitSubscriptionId: Int?, callSubscriptionId: Int?): Int? =
         explicitSubscriptionId ?: callSubscriptionId
+
+    /**
+     * Whether a waiting message may still be sent. A linked tablet serves no gateway, so a gateway
+     * request held since before the link must not leave it. The user's own sends always may.
+     */
+    fun mayRelease(fromGateway: Boolean, linkedTablet: Boolean): Boolean = !(fromGateway && linkedTablet)
 
     private val CALL_CODES = setOf(SmsSendFailure.BlockedDueToCall.code)
 
@@ -205,7 +212,9 @@ data class HeldSend(
     val assertedSimRef: String?,
     val oneShotOverride: Boolean,
     val heldAt: Long,
-    val failureCode: String? = null
+    val failureCode: String? = null,
+    /** A gateway or web request, not this device's user. */
+    val fromGateway: Boolean = false
 ) {
     enum class Kind { HOLD, RETRY }
 
@@ -220,6 +229,7 @@ data class HeldSend(
         put("oneShot", oneShotOverride)
         put("heldAt", heldAt)
         failureCode?.let { put("code", it) }
+        if (fromGateway) put("fromGateway", true)
     }.toString()
 
     companion object {
@@ -235,7 +245,8 @@ data class HeldSend(
                 assertedSimRef = if (o.has("simRef")) o.getString("simRef") else null,
                 oneShotOverride = o.optBoolean("oneShot", false),
                 heldAt = o.getLong("heldAt"),
-                failureCode = if (o.has("code")) o.getString("code") else null
+                failureCode = if (o.has("code")) o.getString("code") else null,
+                fromGateway = o.optBoolean("fromGateway", false)
             )
         }.getOrNull()
     }
@@ -276,6 +287,13 @@ class SmsCallHoldStore(context: Context) {
         prefs.edit().putLong(DISPATCHED + rowId, now).putLong(STAMP + rowId, now).commit()
     }
 
+    @Synchronized fun markFromGateway(rowId: Long, now: Long = System.currentTimeMillis()) {
+        prune(now)
+        prefs.edit().putBoolean(GATEWAY + rowId, true).putLong(STAMP + rowId, now).commit()
+    }
+
+    fun isFromGateway(rowId: Long): Boolean = prefs.getBoolean(GATEWAY + rowId, false)
+
     fun lastDispatchAt(rowId: Long): Long = prefs.getLong(DISPATCHED + rowId, 0L)
 
     /** Bookkeeping keys of finished sends are dropped once they can no longer matter. */
@@ -293,7 +311,7 @@ class SmsCallHoldStore(context: Context) {
                 edit.remove(key)
                 if (key.startsWith(STAMP)) {
                     val row = key.removePrefix(STAMP)
-                    edit.remove(RETRIES + row).remove(DISPATCHED + row)
+                    edit.remove(RETRIES + row).remove(DISPATCHED + row).remove(GATEWAY + row)
                 }
             }
         }
@@ -306,20 +324,39 @@ class SmsCallHoldStore(context: Context) {
         const val RETRIES = "retries_"
         const val DISPATCHED = "dispatched_"
         const val STAMP = "stamp_"
+        const val GATEWAY = "gateway_"
+    }
+}
+
+/**
+ * Queues a resend with [put] and announces it with [announce]. A failure of the latter is reported to
+ * the user as a failed message, so the entry is taken back with [remove]: it must not be sent later.
+ * A cancellation reports nothing, so the entry stays.
+ */
+internal suspend fun queueOrTakeBack(put: () -> Unit, remove: () -> Unit, announce: suspend () -> Unit) {
+    put()
+    try {
+        announce()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        remove()
+        throw e
     }
 }
 
 /** Receiver-side half: turns a call-caused refusal into a queued resend instead of "Not sent". */
 object SmsCallRetry {
 
+    /** @return true when the message was queued for a resend, so it must not be shown as failed. */
     suspend fun onSentCallback(
         context: Context,
         ledgerDao: SendSegmentDao,
         rowId: Long,
         partCount: Int,
         subscriptionId: Int
-    ) {
-        if (rowId <= 0L) return
+    ): Boolean {
+        if (rowId <= 0L) return false
         val store = SmsCallHoldStore(context)
         val segments: List<SendSegmentEntity> = runCatching { ledgerDao.segmentsForRow(rowId) }.getOrDefault(emptyList())
         val retries = store.retries(rowId)
@@ -331,32 +368,36 @@ object SmsCallRetry {
             retriesSoFar = retries,
             lastDispatchAt = store.lastDispatchAt(rowId)
         )
-        if (!eligible) return
-        val row = SmsProviderRow.read(context, rowId) ?: return
+        if (!eligible) return false
+        val row = SmsProviderRow.read(context, rowId) ?: return false
         val code = segments.firstNotNullOfOrNull { it.callbackFailureCode }
-        store.put(
-            HeldSend(
-                rowId = rowId,
-                kind = HeldSend.Kind.RETRY,
-                phone = row.address,
-                // The line that actually carried the attempt, so the resend cannot change lines.
-                subscriptionIdOverride = subscriptionId.takeIf { it >= 0 },
-                smscOverride = null,
-                threadId = row.threadId,
-                assertedSimRef = null,
-                oneShotOverride = false,
-                heldAt = System.currentTimeMillis(),
-                failureCode = code
+        val held = HeldSend(
+            rowId = rowId,
+            kind = HeldSend.Kind.RETRY,
+            phone = row.address,
+            // The line that actually carried the attempt, so the resend cannot change lines.
+            subscriptionIdOverride = subscriptionId.takeIf { it >= 0 },
+            smscOverride = null,
+            threadId = row.threadId,
+            assertedSimRef = null,
+            oneShotOverride = false,
+            heldAt = System.currentTimeMillis(),
+            failureCode = code,
+            // No HeldSend exists for a first attempt; the row's mark says where it came from.
+            fromGateway = store.isFromGateway(rowId)
+        )
+        queueOrTakeBack(put = { store.put(held) }, remove = { store.remove(rowId) }) {
+            store.recordRetry(rowId)
+            markSending(context, rowId)
+            DiagnosticLog.event(
+                "SMS_CALL_HOLD",
+                "row=$rowId state=RETRY_QUEUED code=${code ?: "none"} " +
+                    "retry=${retries + 1}/${SmsCallHoldPolicy.MAX_RETRIES} " +
+                    "parts=$partCount inCall=${SmsCallGuard.isInCall(context)}"
             )
-        )
-        store.recordRetry(rowId)
-        markSending(context, rowId)
-        DiagnosticLog.event(
-            "SMS_CALL_HOLD",
-            "row=$rowId state=RETRY_QUEUED code=${code ?: "none"} retry=${retries + 1}/${SmsCallHoldPolicy.MAX_RETRIES} " +
-                "parts=$partCount inCall=${SmsCallGuard.isInCall(context)}"
-        )
-        SmsCallHoldWorker.enqueue(context)
+            SmsCallHoldWorker.enqueue(context)
+        }
+        return true
     }
 
     /** Back to "Sending": the message is queued, and saying "Not sent" would be untrue. */

@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -110,6 +111,8 @@ fun SmsItem(
     onLongPress: (() -> Unit)? = null,
     /** Tap while [selectionMode] is on. */
     onToggleSelect: (() -> Unit)? = null,
+    /** Drawn before the preview, for a preview that stands in for the text. */
+    previewIcon: ImageVector? = null,
     modifier: Modifier = Modifier
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -390,6 +393,14 @@ fun SmsItem(
                                                 MaterialTheme.colorScheme.error
                                             },
                                             maxLines = 1
+                                        )
+                                    }
+                                    if (previewIcon != null) {
+                                        Icon(
+                                            imageVector = previewIcon,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(end = 4.dp).size(14.dp)
                                         )
                                     }
                                     Text(

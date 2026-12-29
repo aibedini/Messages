@@ -38,6 +38,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -85,7 +86,9 @@ fun HomeScreen(
     isDefaultSmsApp: Boolean,
     onRequestDefaultApp: () -> Unit,
     onRequestPermissions: () -> Unit,
-    navController: NavController
+    navController: NavController,
+    /** Drawn under the top bar: a linked tablet's two tabs. Null everywhere else. */
+    spaceTabs: (@Composable () -> Unit)? = null
 ) {
     val viewModel: HomeViewModel = viewModel()
     val scope = rememberCoroutineScope()
@@ -118,7 +121,12 @@ fun HomeScreen(
         onDispose { clockContext.unregisterReceiver(receiver) }
     }
 
-    var search by remember { mutableStateOf("") }
+    // Kept while the other space is shown; without a link there are no spaces and nothing changes.
+    var search by if (spaceTabs != null) {
+        rememberSaveable { mutableStateOf("") }
+    } else {
+        remember { mutableStateOf("") }
+    }
     val selectedFilter = viewModel.selectedFilter
     val selectedCategory = viewModel.selectedCategory
 
@@ -292,20 +300,23 @@ fun HomeScreen(
                     onTrash = { viewModel.bulkMoveToTrash() }
                 )
             } else {
-                MainTopBar(
-                    title = stringResource(R.string.app_name),
-                    titleBadge = {
-                        // Real per-SEGMENT today counter (3-part send = 3), fed by
-                        // the send_segments ledger via Room Flow — bumps live on
-                        // each RESULT_OK callback without a Home reload.
-                        SentTodayChip(viewModel.sentSegmentsToday)
-                    },
-                    onProfileClick = {},
-                    onSearchClick = null,
-                    onMarkAllReadClick = { viewModel.markAllAsRead() },
-                    onGatewayClick = { navController.navigate(Screen.Gateway.route) },
-                    onSettingsClick = { navController.navigate(Screen.Settings.route) }
-                )
+                Column {
+                    MainTopBar(
+                        title = stringResource(R.string.app_name),
+                        titleBadge = {
+                            // Real per-SEGMENT today counter (3-part send = 3), fed by
+                            // the send_segments ledger via Room Flow — bumps live on
+                            // each RESULT_OK callback without a Home reload.
+                            SentTodayChip(viewModel.sentSegmentsToday)
+                        },
+                        onProfileClick = {},
+                        onSearchClick = null,
+                        onMarkAllReadClick = { viewModel.markAllAsRead() },
+                        onGatewayClick = { navController.navigate(Screen.Gateway.route) },
+                        onSettingsClick = { navController.navigate(Screen.Settings.route) }
+                    )
+                    spaceTabs?.invoke()
+                }
             }
         },
         bottomBar = {

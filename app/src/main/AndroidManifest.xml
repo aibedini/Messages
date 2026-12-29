@@ -31,12 +31,18 @@
          503 android_gateway_unreachable to every Eve send. -->
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <!-- A linked tablet keeps the phone's messages up to date. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING"/>
 
     <uses-feature
         android:name="android.hardware.telephony"
-        android:required="true" />
+        android:required="false" />
     <uses-feature
         android:name="android.hardware.camera"
+        android:required="false" />
+    <!-- Implied by the location permissions; a tablet without it can still be linked. -->
+    <uses-feature
+        android:name="android.hardware.location"
         android:required="false" />
 
     <application
@@ -262,6 +268,22 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="SMS Gateway Local REST API Server" />
         </service>
+
+        <!-- Linked tablet only: holds the event stream. Nothing starts it without a link. -->
+        <service
+            android:name=".companion.sync.PhoneLinkService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
+
+        <!-- Brings the link back after a reboot or update; does nothing without a link. -->
+        <receiver
+            android:name=".companion.sync.PhoneLinkBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
     </application>
 

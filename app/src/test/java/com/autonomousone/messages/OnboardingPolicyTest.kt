@@ -23,4 +23,11 @@ class OnboardingPolicyTest {
     @Test fun `loss of default role returns user to role step`() {
         assertEquals(OnboardingStep.DEFAULT_SMS_ROLE, OnboardingPolicy.resolveStep(true, false, true, true))
     }
+
+    @Test
+    fun aDeviceWithoutSmsNeverAsksForTheSmsRoleOrPermissions() {
+        assertEquals(OnboardingStep.OPTIONAL_PERMISSIONS, OnboardingPolicy.resolveStep(true, false, false, false, smsCapable = false))
+        assertEquals(OnboardingStep.COMPLETE, OnboardingPolicy.resolveStep(true, false, false, true, smsCapable = false))
+        assertEquals(OnboardingStep.DISCLOSURE, OnboardingPolicy.resolveStep(false, false, false, false, smsCapable = false))
+    }
 }

@@ -1,5 +1,8 @@
 package com.autonomousone.messages.data
 
+import androidx.core.content.edit
+import com.autonomousone.messages.gateway.GatewayPreferences
+import com.autonomousone.messages.companion.CompanionState
 import android.content.Context
 import android.provider.Telephony
 import android.util.Log
@@ -157,6 +160,7 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
      */
     @Volatile
     internal var syncAllowed: Boolean = true
+        get() = field && !CompanionState.processLinked // a linked tablet replicates nothing
         set(value) {
             if (field != value) {
                 Log.i(TAG, "sync_allowed_changed previous=$field new=$value")
@@ -526,6 +530,8 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
                 if (smsReady && mmsReady) {
                     Log.i(TAG, "SYNC_BOOTSTRAP_SKIPPED reason=both_sources_ready mode=TAIL_DELTA")
                     reconcile(ReconcileRequest.TailDelta)
+                    // Needs the mirrored conversations, so only once both sources are ready.
+                    syncScope.launch { republishSimPinsOnce() }
 
                     // P0-8: a restart must RESUME an interrupted history crawl.
                     //
@@ -567,6 +573,7 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
      * there is nothing new: the cursor page is empty and inserts deduplicate.
      */
     fun requestCloudBackfillForLinkedDevice(deviceId: String) {
+        if (CompanionState.processLinked) return
         ensureLoop()
         cloudBackfills.trySend(deviceId)
     }
@@ -1495,13 +1502,12 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
      * unchanged: it still carries only ids, sequence and crypto metadata, so a SIM choice is not
      * visible to anything that can read the transport but not the ciphertext.
      *
-     * ## Why it does not go through the message firewall
+     * ## The message text in it
      *
-     * [enqueueCloudEvent] applies [com.autonomousone.messages.security.SensitiveMessageFirewall] to
-     * MESSAGE CONTENT. This event carries no message content at all — the preview is the snippet
-     * already published with the conversation — so there is nothing for the firewall to classify, and
-     * routing it through would either need a fake sender/body or would silently drop a legitimate
-     * preference change. Message-bearing upserts keep using the firewall path unchanged.
+     * The preview is the newest message's text, and this event is sealed with the ordinary key that
+     * every linked device can read. So it does not go through [enqueueCloudEvent], which would
+     * withhold the whole event and drop a legitimate preference change; instead [summaryPreview]
+     * classifies the text and leaves it out when the message path would protect or withhold it.
      *
      * @return true when the durable event row was queued.
      */
@@ -1534,7 +1540,7 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
                     conversation.rawAddress,
                     conversation.normalizedAddress
                 ),
-                lastMessagePreview = conversation.snippet,
+                lastMessagePreview = summaryPreview(conversation),
                 lastMessageDirection = direction,
                 lastMessageAt = conversation.lastMessageDate,
                 unreadCount = conversation.unreadCount,
@@ -1545,7 +1551,8 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
                 androidThreadId = threadId,
                 preferredSim = preferredSim
             )
-            val queued = db.gatewayEventOutboxDao().insertOrIgnore(event) != -1L
+            // Sealed like every other conversation event: a plaintext row is dead-lettered on upload.
+            val queued = insertControlEvent(event)
             DiagnosticLog.event(
                 "GM_SIM_PREF",
                 "conversation-event thread=$threadId queued=$queued " +
@@ -1559,6 +1566,57 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
             )
             false
         }
+    }
+
+    /**
+     * Pins chosen before [emitConversationUpsertForThread] sealed its event never reached a linked
+     * device. Publishes each once, on a Primary only; an interrupted run goes on at the next start.
+     */
+    private suspend fun republishSimPinsOnce() {
+        if (CompanionState.processLinked || !GatewayPreferences(appContext).identityRegistered) return
+        val state = appContext.getSharedPreferences("sim_pin_republish", Context.MODE_PRIVATE)
+        val republisher = SimPinRepublisher(
+            cursor = { state.getLong("after", 0L) },
+            saveCursor = { state.edit { putLong("after", it) } },
+            owed = {
+                state.getStringSet("owed", emptySet()).orEmpty().associate {
+                    it.substringBefore(':').toLong() to it.substringAfter(':').toInt()
+                }
+            },
+            saveOwed = { owed ->
+                state.edit { putStringSet("owed", owed.map { "${it.key}:${it.value}" }.toSet()) }
+            },
+            page = { after, limit ->
+                db.conversationPreferenceDao().pinnedSimsAfter(after, limit).map { it.threadId }
+            },
+            canRun = { syncAllowed },
+            publish = publish@{ threadId ->
+                // Read now: the pin may have changed since the run began, or been cleared.
+                val pin = db.conversationPreferenceDao().get(threadId)
+                val simRef = pin?.preferredSimRef ?: return@publish true
+                // Not mirrored yet: try again at a later start.
+                val conversation = db.conversationDao().byThread(threadId) ?: return@publish false
+                val conversationId = conversationIdFor(threadId)
+                // Hidden from the web: nothing is owed.
+                if (messagingPrefs.isHiddenFromWebConversation(conversationId) ||
+                    messagingPrefs.isHiddenFromWebAddress(conversation.rawAddress)
+                ) {
+                    return@publish true
+                }
+                emitConversationUpsertForThread(
+                    threadId = threadId,
+                    conversationId = conversationId,
+                    preferredSim = GatewayEventFactory.PreferredSimPayload.Set(
+                        simRef = simRef,
+                        displayName = pin.preferredSimDisplayName,
+                        carrierName = pin.preferredSimCarrierName,
+                        slotIndex = pin.preferredSimSlotIndex
+                    )
+                )
+            }
+        )
+        runCatching { republisher.run() }
+            .onFailure { Log.w(TAG, "SIM pin republish stopped; retried at the next start", it) }
     }
 
     /**
@@ -1620,16 +1678,29 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
     }
 
     /**
-     * Inserts an already-built conversation control event, bypassing the hidden gate.
-     *
-     * Only used by [setConversationWebVisibility]: the delete that hides a conversation and the
-     * upsert that shows it must be publishable while that same conversation is hidden/being hidden.
-     * These payloads carry no message body and no contact details.
+     * Seals and queues an already-built conversation event. It does not look at the hidden list:
+     * [setConversationWebVisibility] must publish the delete that hides a conversation and the upsert
+     * that shows it while that same conversation is hidden or being hidden, and
+     * [emitConversationUpsertForThread] checks the list itself before calling.
      */
     private suspend fun insertControlEvent(row: GatewayEventOutboxEntity): Boolean {
         val encrypted = com.autonomousone.messages.security.ConversationKeyRepository(db)
             .encrypt(row, "")
         return db.gatewayEventOutboxDao().insertOrIgnore(encrypted) != -1L
+    }
+
+    /** The preview a summary under the ordinary key may carry; null leaves the text out. */
+    private suspend fun summaryPreview(conversation: ConversationEntity): String? {
+        val latest = db.messageDao().newestActiveForThread(conversation.threadId) ?: return null
+        return com.autonomousone.messages.security.SummaryPreview.text(
+            snippet = conversation.snippet,
+            latestBody = latest.body,
+            sender = SenderIdentity.eventAddress(latest.rawAddress, latest.normalizedAddress),
+            localOnlySenders = messagingPrefs.localOnlySenders,
+            syncAllowlist = messagingPrefs.syncAllowlistSenders,
+            financialPolicy = messagingPrefs.financialNotificationPolicy,
+            ambiguityMode = messagingPrefs.ambiguityMode
+        )
     }
 
     private suspend fun publishConversationSummary(
@@ -1646,7 +1717,7 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
                 conversation.rawAddress,
                 conversation.normalizedAddress
             ),
-            lastMessagePreview = conversation.snippet,
+            lastMessagePreview = summaryPreview(conversation),
             lastMessageDirection = direction,
             lastMessageAt = conversation.lastMessageDate,
             unreadCount = conversation.unreadCount,
@@ -1883,7 +1954,8 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
 
         val checkpoint = db.cloudHistoryCheckpointDao().get(entity.source) ?: newCheckpoint(entity.source, generation)
         val ordinal = checkpoint.nextOrdinal
-        val attempt = enqueueCloudEvent(entity.source, entity.providerId, entity.normalizedAddress, entity.body) {
+        val sender = SenderIdentity.eventAddress(entity.rawAddress, entity.normalizedAddress)
+        val attempt = enqueueCloudEvent(entity.source, entity.providerId, sender, entity.body) {
             GatewayEventFactory.messageCreated(
                 source = entity.source,
                 providerId = entity.providerId,
@@ -1957,7 +2029,8 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
      */
     internal suspend fun enqueueReconciled(row: MirrorReconcileRow): Boolean {
         val direction = cloudMessageDirection(row.type) ?: return false
-        enqueueCloudEvent(row.source, row.providerId, row.normalizedAddress, row.body) {
+        val sender = SenderIdentity.eventAddress(row.rawAddress, row.normalizedAddress)
+        enqueueCloudEvent(row.source, row.providerId, sender, row.body) {
             GatewayEventFactory.messageCreated(
                 source = row.source,
                 providerId = row.providerId,
@@ -1989,6 +2062,7 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
         windowMs: Long = RECONCILE_WINDOW_MS,
         limit: Int = RECONCILE_LIMIT
     ): ReconcileResult = withContext(Dispatchers.IO) {
+        if (CompanionState.processLinked) return@withContext ReconcileResult(examined = 0, recovered = 0)
         val since = now - windowMs
         val rows = runCatching { db.mirrorReconcileDao().recentWindow(since, limit) }
             .getOrDefault(emptyList())
@@ -2045,6 +2119,7 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
         now: Long = System.currentTimeMillis(),
         limit: Int = MirrorVerifyPolicy.PAGE_LIMIT
     ): Int = withContext(Dispatchers.IO) {
+        if (CompanionState.processLinked) return@withContext 0
         var examined = 0
         for (source in listOf(MessageEntity.SOURCE_SMS, MessageEntity.SOURCE_MMS)) {
             examined += runCatching { verifyMirrorPageFor(source, now, limit) }.getOrDefault(0)
@@ -2717,13 +2792,15 @@ class TelephonySyncCoordinator internal constructor(context: Context, private va
                     enqueueCloudEvent(
                         source = snap.latest.source,
                         providerId = snap.latest.providerId,
-                        sender = snap.latest.normalizedAddress,
+                        // The raw address: a branded sender has no normalized one, and the
+                        // firewall must still see who sent it.
+                        sender = SenderIdentity.eventAddress(snap.latest.rawAddress, snap.latest.normalizedAddress),
                         body = snap.latest.body,
                     ) {
                         GatewayEventFactory.conversationUpserted(
                             conversationId = snap.conversationId,
-                            displayName = contactNameFor(snap.latest.normalizedAddress),
-                            address = snap.latest.normalizedAddress,
+                            displayName = contactNameFor(snap.latest.rawAddress, snap.latest.normalizedAddress),
+                            address = SenderIdentity.eventAddress(snap.latest.rawAddress, snap.latest.normalizedAddress),
                             lastMessagePreview = snap.latest.body,
                             lastMessageDirection = direction,
                             lastMessageAt = snap.latest.date,

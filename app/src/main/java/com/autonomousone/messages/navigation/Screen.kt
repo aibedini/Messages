@@ -115,6 +115,12 @@ sealed class Screen(val route: String) {
     /** Global Starred browser (v3.4.0 FEATURE 7). */
     object StarredMessages : Screen("starred_messages")
 
+    /** One conversation of the phone, on a linked tablet. The id is the phone's opaque one. */
+    object PhoneThread : Screen("phone_thread/{conversationId}") {
+
+        fun createRoute(conversationId: String): String = "phone_thread/${encode(conversationId)}"
+    }
+
     object Conversation :
         Screen(
             "conversation/{threadId}?phone={phone}&name={name}&forward={forward}" +
@@ -189,6 +195,8 @@ sealed class Screen(val route: String) {
      *     }
      */
     object Trash : Screen("trash")
+
+    object LinkToPhone : Screen("link_to_phone")
 
     object EveChat : Screen("evechat")
 

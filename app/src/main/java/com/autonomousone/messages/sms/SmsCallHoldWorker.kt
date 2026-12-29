@@ -7,6 +7,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.autonomousone.messages.companion.CompanionState
 import com.autonomousone.messages.utils.DiagnosticLog
 import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
@@ -45,6 +46,12 @@ class SmsCallHoldWorker(context: Context, params: WorkerParameters) : CoroutineW
                     // Removed BEFORE dispatch: a crash in between leaves a stuck "Sending" bubble the
                     // user can resend, never a silent duplicate.
                     store.remove(send.rowId)
+                    val linkedTablet = CompanionState.get(applicationContext).isCompanion
+                    val fromGateway = send.fromGateway || store.isFromGateway(send.rowId)
+                    if (!SmsCallHoldPolicy.mayRelease(fromGateway, linkedTablet)) {
+                        SmsCallRetry.giveUp(applicationContext, send)
+                        continue
+                    }
                     store.markDispatched(send.rowId)
                     val waitedMs = System.currentTimeMillis() - send.heldAt
                     DiagnosticLog.event(

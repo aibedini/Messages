@@ -1,5 +1,8 @@
 package com.autonomousone.messages.ui.screens
 
+import com.autonomousone.messages.onboarding.DeviceSms
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.heightIn
 import android.content.Intent
 import android.text.format.Formatter
 import android.widget.Toast
@@ -112,6 +115,10 @@ fun SettingsScreen(
     onRequestDefaultApp: () -> Unit,
     navController: NavController
 ) {
+    val context = LocalContext.current
+    // Rows about this device's own SMS are left out where it cannot do SMS.
+    val smsCapable = remember(context) { DeviceSms.isCapable(context) }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -145,7 +152,7 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            SectionCard(title = stringResource(R.string.settings_section_sms)) {
+            if (smsCapable) SectionCard(title = stringResource(R.string.settings_section_sms)) {
                 StatusRow(
                     label = "Default SMS app",
                     isOk = isDefaultSmsApp,
@@ -182,40 +189,44 @@ fun SettingsScreen(
             }
 
             SectionCard(title = stringResource(R.string.settings_section_messaging)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { navController.navigate(Screen.LinkedDevices.route) },
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Linked devices", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            "Pair the web app by scanning its QR code",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                // Under "Linked devices" on a phone: that is the list a phone owner looks for.
+                if (smsCapable) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { navController.navigate(Screen.LinkedDevices.route) },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("Linked devices", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "Pair a browser or tablet by scanning its QR code",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text("›", style = MaterialTheme.typography.titleLarge)
                     }
-                    Text("›", style = MaterialTheme.typography.titleLarge)
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
-                Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { navController.navigate(Screen.MessagingSettings.route) },
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) { navController.navigate(Screen.LinkToPhone.route) },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Delivery reports, SIM line, SMSC…",
+                            text = stringResource(R.string.link_title),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Delivery check · SIM slots · SMSC · iPhone reactions · Group messaging",
+                            text = stringResource(R.string.link_settings_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -226,32 +237,61 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { navController.navigate(Screen.SpamSettings.route) },
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                if (smsCapable) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { navController.navigate(Screen.MessagingSettings.route) },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Delivery reports, SIM line, SMSC…",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Delivery check · SIM slots · SMSC · iPhone reactions · Group messaging",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Text(
-                            text = stringResource(R.string.settings_spam_title),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = stringResource(R.string.settings_spam_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
+                            text = ">",
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Text(
-                        text = ">",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { navController.navigate(Screen.SpamSettings.route) },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_spam_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.settings_spam_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = ">",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -284,7 +324,7 @@ fun SettingsScreen(
                 }
             }
 
-            SectionCard(title = stringResource(R.string.settings_section_quick_replies)) {
+            if (smsCapable) SectionCard(title = stringResource(R.string.settings_section_quick_replies)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -376,6 +416,7 @@ fun SettingsScreen(
                     }
                 }
 
+                if (smsCapable) {
                 // v3.4.0 FEATURE 8: Recently Deleted (Trash). Additive entry point
                 // for the durable tombstone list — restore, delete forever, or empty.
                 Row(
@@ -406,6 +447,7 @@ fun SettingsScreen(
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
+                }
 
                 // Privacy-aware rotating diagnostic log. The export contains
                 // state transitions/result codes, never SMS bodies or full
@@ -458,6 +500,7 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                if (smsCapable) {
                 // Export row
                 Row(
                     modifier = Modifier
@@ -644,6 +687,7 @@ fun SettingsScreen(
                             dataTools.deleteByRange(cutoffMillis, before)
                         }
                     )
+                }
                 }
             }
 
@@ -836,7 +880,7 @@ fun SettingsScreen(
                 InfoRow(label = stringResource(R.string.settings_package), value = BuildConfig.APPLICATION_ID)
             }
 
-            SectionCard(title = "Gateway") {
+            if (smsCapable) SectionCard(title = "Gateway") {
                 // v3.4.6: the server is USER CONFIGURATION, not a build constant. This used to
                 // print BuildConfig.GATEWAY_BACKEND_URL, i.e. a domain compiled into the APK —
                 // which is exactly the value that could disagree with the one in use. It now

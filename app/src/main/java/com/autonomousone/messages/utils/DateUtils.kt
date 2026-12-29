@@ -1,6 +1,8 @@
 package com.autonomousone.messages.utils
 
 import android.text.format.DateUtils
+import com.autonomousone.messages.Holders
+import com.autonomousone.messages.R
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -32,7 +34,7 @@ fun formatConversationDate(time: Long): String {
         // Today -> Show time (e.g., "10:45 AM")
         isSameDay(now, target) -> formatDate(time, "h:mm a")
         // Yesterday -> "Yesterday"
-        isYesterday(now, target) -> "Yesterday"
+        isYesterday(now, target) -> yesterday()
         // Same week -> Day name (e.g., "Mon")
         isSameWeek(now, target) -> formatDate(time, "EEE")
         // Same year -> "MMM d" (e.g., "Oct 24")
@@ -61,8 +63,8 @@ fun formatFullTimestamp(time: Long): String {
     val target = Calendar.getInstance().apply { timeInMillis = time }
     val pattern = when {
         isSameDay(now, target) -> "h:mm a"
-        isYesterday(now, target) -> "'Yesterday,' h:mm a"
-        else -> "MMM d, h:mm a"
+        isYesterday(now, target) -> "'${yesterday()}${comma()}' h:mm a"
+        else -> "MMM d${comma()} h:mm a"
     }
     return formatDate(time, pattern)
 }
@@ -77,12 +79,12 @@ fun formatDateHeader(time: Long): String {
     val target = Calendar.getInstance().apply { timeInMillis = time }
 
     return when {
-        isSameDay(now, target) -> "Today"
-        isYesterday(now, target) -> "Yesterday"
+        isSameDay(now, target) -> word(R.string.date_today, "Today")
+        isYesterday(now, target) -> yesterday()
         now.get(Calendar.YEAR) == target.get(Calendar.YEAR) ->
-            formatDate(time, "EEEE, MMMM d")
+            formatDate(time, "EEEE${comma()} MMMM d")
         else ->
-            formatDate(time, "EEEE, MMMM d, yyyy")
+            formatDate(time, "EEEE${comma()} MMMM d${comma()} yyyy")
     }
 }
 
@@ -101,6 +103,14 @@ fun formatDate(time: Long, pattern: String): String {
             SimpleDateFormat(pattern, locale).format(Date(time))
     }
 }
+
+/** In the reader's language; the English word where there is no application, as in a JVM test. */
+private fun word(id: Int, english: String): String =
+    if (Holders.initialised) Holders.appContext.getString(id) else english
+
+private fun yesterday(): String = word(R.string.date_yesterday, "Yesterday")
+
+private fun comma(): String = word(R.string.date_comma, ",")
 
 private fun isSameDay(cal1: Calendar, cal2: Calendar): Boolean {
     return cal1.get(Calendar.YEAR) == cal2.get(Calendar.YEAR) &&

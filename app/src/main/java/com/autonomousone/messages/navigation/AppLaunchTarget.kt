@@ -19,6 +19,11 @@ sealed interface AppLaunchTarget {
     ) : AppLaunchTarget
 
     data class SupportConversation(val conversationId: String) : AppLaunchTarget
+
+    /** A conversation of the linked phone. Untrusted until found in the mirror. */
+    data class PhoneConversation(val conversationId: String) : AppLaunchTarget
+
+    data object PhoneLinkScreen : AppLaunchTarget
 }
 
 object AppLaunchIntent {
@@ -41,6 +46,15 @@ object AppLaunchIntent {
     const val EXTRA_SUPPORT_CONVERSATION_ID =
         "extra_support_conversation_id"
 
+    const val ACTION_OPEN_PHONE_CONVERSATION =
+        "com.autonomousone.messages.OPEN_PHONE_CONVERSATION"
+
+    const val EXTRA_PHONE_CONVERSATION_ID =
+        "extra_phone_conversation_id"
+
+    const val ACTION_OPEN_PHONE_LINK =
+        "com.autonomousone.messages.OPEN_PHONE_LINK"
+
     fun parse(
         intent: Intent?
     ): AppLaunchTarget? {
@@ -50,6 +64,14 @@ object AppLaunchIntent {
                 ?.takeIf { it.isNotBlank() }
                 ?.let { AppLaunchTarget.SupportConversation(it) }
         }
+
+        if (intent?.action == ACTION_OPEN_PHONE_CONVERSATION) {
+            return intent.getStringExtra(EXTRA_PHONE_CONVERSATION_ID)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { AppLaunchTarget.PhoneConversation(it) }
+        }
+
+        if (intent?.action == ACTION_OPEN_PHONE_LINK) return AppLaunchTarget.PhoneLinkScreen
 
         if (
             intent?.action !=

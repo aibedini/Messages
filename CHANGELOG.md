@@ -8,6 +8,48 @@ All notable changes to **Messages** are recorded here. Every release tag gets a 
 
 ---
 
+## v3.12.0 — 2026-12-28
+
+### 📱 Link a tablet to your phone
+
+- **Your phone's messages on a tablet.** Link a tablet from **Settings → Link to phone** by
+  scanning its code on the phone. Its **Phone** tab shows the phone's conversations; the tablet's
+  own SMS stay apart.
+- **Send from either SIM of the phone**, or move a reply to the tablet's own line.
+- **Notifications for phone messages**, also with the app closed and after a restart.
+- **You choose what the tablet may read**: history, contacts, one-time codes and bank messages are
+  granted on the phone when you approve.
+- **A code never travels in a conversation preview.** When the phone republishes a conversation,
+  the preview is left out if its last message is one the tablet or browser may not read.
+- **Changing a tablet's permissions with Manage takes effect on the tablet**, including removing
+  contacts. Messages it could already read stay readable.
+- **Unlinking on the tablet** does not remove it from the phone's list; the dialog now says to
+  remove it there too.
+- Needs GMweb server 0.22.0 and this version on both devices. Text only, and without Firebase push,
+  so messages can arrive late while the tablet sleeps. See `docs/tablet-link.md`.
+
+---
+
+### 🎯 A chosen SIM stays chosen
+
+- **A send that names a SIM is never moved to the default line.** If that SIM cannot be found, the
+  message is not sent.
+- **The SIM you chose for a conversation now reaches linked devices**, including choices made
+  before this update.
+
+---
+
+### 🛠️ Uploads and calls
+
+- **Large contact books upload again**, split into parts the server accepts.
+- **A message held back by a call is no longer marked as failed** while it waits to be sent again.
+- **A sender you keep on this phone only, with a name instead of a number, is no longer uploaded**
+  by the history upload or its repair pass.
+- **Contact photos upload in the background**, so they never hold new messages back.
+- **A number you keep on this phone only is matched however it is spaced.**
+
+---
+
 ## v3.11.33 — 2026-12-27
 
 ### 🔑 A saved device key is used right away

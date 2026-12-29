@@ -113,6 +113,64 @@ class PairingCapabilityContractTest {
     }
 
     @Test
+    fun `ANDROID_TABLET policy mirrors device_type_policy`() {
+        val tablet = fixtureJson().getJSONObject("device_type_policy")
+            .getJSONObject(PairingCapabilityContract.DEVICE_TYPE_ANDROID_TABLET)
+        assertEquals(strings(tablet.getJSONArray("required_capabilities")), PairingCapabilityContract.BASE_CAPABILITIES)
+        assertEquals(strings(tablet.getJSONArray("optional_capabilities")), PairingCapabilityContract.SENSITIVE_CAPABILITIES)
+        assertEquals(
+            strings(tablet.getJSONArray("forbidden_capabilities")).toSet(),
+            PairingCapabilityContract.ANDROID_TABLET_FORBIDDEN_CAPABILITIES.toSet(),
+        )
+        assertEquals(
+            strings(tablet.getJSONArray("history_grant")),
+            listOf(PairingCapabilityContract.HISTORY_FULL, PairingCapabilityContract.HISTORY_FROM_NOW_ON),
+        )
+    }
+
+    @Test
+    fun `a tablet gets browser capabilities and history choice`() {
+        val tablet = PairingCapabilityContract.DEVICE_TYPE_ANDROID_TABLET
+        assertEquals("ANDROID_TABLET", tablet)
+        assertTrue(PairingCapabilityContract.isSupportedDeviceType(tablet))
+        assertFalse(PairingCapabilityContract.isSupportedDeviceType("ANDROID_TV"))
+        assertEquals(
+            PairingCapabilityContract.BASE_CAPABILITIES + "READ_OTP",
+            PairingCapabilityContract.capabilitiesFor(tablet, listOf("READ_OTP")),
+        )
+        assertEquals(PairingCapabilityContract.HISTORY_FULL, PairingCapabilityContract.historyGrantFor(tablet, true))
+        assertEquals(PairingCapabilityContract.HISTORY_FROM_NOW_ON, PairingCapabilityContract.historyGrantFor(tablet, false))
+    }
+
+    @Test
+    fun `a tablet never manages devices, suggests, or lacks sending`() {
+        val tablet = PairingCapabilityContract.DEVICE_TYPE_ANDROID_TABLET
+        val base = PairingCapabilityContract.BASE_CAPABILITIES
+        assertTrue(PairingCapabilityContract.capabilitiesAreValidFor(tablet, base))
+        assertTrue(PairingCapabilityContract.capabilitiesAreValidFor(tablet, base + "READ_OTP"))
+        assertFalse(PairingCapabilityContract.capabilitiesAreValidFor(tablet, base + "MANAGE_DEVICES"))
+        assertFalse(PairingCapabilityContract.capabilitiesAreValidFor(tablet, base + "AI_SUGGEST"))
+        assertFalse(PairingCapabilityContract.capabilitiesAreValidFor(tablet, base - "SEND_MESSAGES"))
+    }
+
+    @Test
+    fun `full history is allowed only for a browser or a tablet`() {
+        val full = PairingCapabilityContract.HISTORY_FULL
+        val fromNow = PairingCapabilityContract.HISTORY_FROM_NOW_ON
+        val web = PairingCapabilityContract.DEVICE_TYPE_WEB_PWA
+        val tablet = PairingCapabilityContract.DEVICE_TYPE_ANDROID_TABLET
+        val ai = PairingCapabilityContract.DEVICE_TYPE_AI_AGENT
+        listOf(web, tablet).forEach {
+            assertTrue(PairingCapabilityContract.historyGrantAllowed(it, full))
+            assertTrue(PairingCapabilityContract.historyGrantAllowed(it, fromNow))
+        }
+        assertTrue(PairingCapabilityContract.historyGrantAllowed(ai, fromNow))
+        assertFalse(PairingCapabilityContract.historyGrantAllowed(ai, full))
+        assertFalse(PairingCapabilityContract.historyGrantAllowed("ANDROID_TV", fromNow))
+        assertFalse(PairingCapabilityContract.historyGrantAllowed(web, "EVERYTHING"))
+    }
+
+    @Test
     fun `capability groups are disjoint, non-empty and fully labeled in the UI`() {
         assertTrue(PairingCapabilityContract.BASE_CAPABILITIES.isNotEmpty())
         assertTrue(PairingCapabilityContract.SENSITIVE_CAPABILITIES.isNotEmpty())

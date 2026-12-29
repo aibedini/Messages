@@ -22,10 +22,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.autonomousone.messages.companion.CompanionState
+import com.autonomousone.messages.companion.sync.PhoneLink
+import com.autonomousone.messages.companion.sync.PhoneLinkCoordinator
 import com.autonomousone.messages.event.SmsEventBus
 import com.autonomousone.messages.navigation.AppLaunchIntent
 import com.autonomousone.messages.navigation.AppLaunchTarget
 import com.autonomousone.messages.navigation.AppNavigation
+import com.autonomousone.messages.onboarding.DeviceSms
 import com.autonomousone.messages.onboarding.OnboardingPolicy
 import com.autonomousone.messages.onboarding.OnboardingPreferences
 import com.autonomousone.messages.onboarding.OnboardingState
@@ -36,6 +40,7 @@ import com.autonomousone.messages.ui.screens.OnboardingScreen
 import com.autonomousone.messages.ui.theme.MessagesTheme
 import com.autonomousone.messages.ui.theme.ThemeController
 import com.autonomousone.messages.utils.AppLockPreferences
+import com.autonomousone.messages.utils.AppLockState
 import com.autonomousone.messages.utils.IncomingShareParser
 import com.autonomousone.messages.utils.NotificationHelper
 import com.autonomousone.messages.utils.isBiometricAvailable
@@ -48,7 +53,7 @@ class MainActivity : AppCompatActivity() {
     private val hasNotificationsPermissionState = mutableStateOf(false)
     private val disclosureAcceptedState = mutableStateOf(false)
     private val optionalStepCompletedState = mutableStateOf(false)
-    private val isLockedState = mutableStateOf(false)
+    private val smsCapable by lazy { DeviceSms.isCapable(this) }
     private lateinit var onboardingPreferences: OnboardingPreferences
     private lateinit var appLockPreferences: AppLockPreferences
 
@@ -91,7 +96,9 @@ class MainActivity : AppCompatActivity() {
         // App lock gate: lock whenever we come back from the background while
         // enabled. Onboarding still wins (nothing to protect yet).
         if (appLockPreferences.isEnabled && isBiometricAvailable(this)) {
-            isLockedState.value = true
+            AppLockState.locked = true
+        } else {
+            AppLockState.locked = false
         }
 
         setContent {
@@ -103,7 +110,7 @@ class MainActivity : AppCompatActivity() {
                     val hasNotificationsPermission by hasNotificationsPermissionState
                     val disclosureAccepted by disclosureAcceptedState
                     val optionalStepCompleted by optionalStepCompletedState
-                    val isLocked by isLockedState
+                    val isLocked = AppLockState.locked
 
                     val defaultAppLauncher = rememberLauncherForActivityResult(
                         ActivityResultContracts.StartActivityForResult()
@@ -126,16 +133,17 @@ class MainActivity : AppCompatActivity() {
                         isDefaultApp,
                         hasSmsPermissions,
                         optionalStepCompleted,
+                        smsCapable,
                     )
 
                     if (isLocked) {
                         LockScreen(
-                            onUnlock = { isLockedState.value = false },
+                            onUnlock = { AppLockState.locked = false },
                             onDisableLock = {
                                 requestUnlock(
                                     onUnlocked = {
                                         appLockPreferences.isEnabled = false
-                                        isLockedState.value = false
+                                        AppLockState.locked = false
                                     }
                                 )
                             }
@@ -221,6 +229,12 @@ class MainActivity : AppCompatActivity() {
         SmsEventBus.isAppInForeground = true
         if (::onboardingPreferences.isInitialized) refreshSystemState()
         SmsEventBus.notifyResume()
+        // A linked tablet catches up on every return, whichever screen is shown.
+        if (CompanionState.get(this).isLinked) {
+            PhoneLink.start(this)
+            // Not the activity's scope: leaving must not cut a run off part way.
+            PhoneLinkCoordinator.get(this).runInBackground("resume")
+        }
     }
 
     /** Warm delivery: share sheet targeting the already-running activity. */
@@ -302,7 +316,7 @@ class MainActivity : AppCompatActivity() {
             appLockPreferences.isEnabled &&
             isBiometricAvailable(this)
         ) {
-            isLockedState.value = true
+            AppLockState.locked = true
             wasPausedForLock = false
         }
     }

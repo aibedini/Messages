@@ -352,8 +352,25 @@ class SmsStatusReceiver : BroadcastReceiver() {
                     "evidence=$deliveryEvidence sub=$subscriptionId code=$callbackResultCode"
             )
         }
-        updateProvider(context, rowId, nextStatus, delivered && nextStatus == Telephony.Sms.STATUS_COMPLETE)
-        DiagnosticLog.event("SMS_STATE", "row=$rowId providerStatus=$nextStatus evidence=$deliveryEvidence")
+        // Decided before anything says "failed": a message that will be resent after a call stays
+        // pending, so that no linked device sees a failure that is not one.
+        val queuedForResend = !delivered && try {
+            SmsCallRetry.onSentCallback(appContext, ledgerDao, rowId, partCount, subscriptionId)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Unknown is "not queued": the status, verdict and refresh below must still happen.
+            Log.w(TAG, "call-retry check failed row=$rowId", e)
+            false
+        }
+        val resendPending = queuedForResend && nextStatus == Telephony.Sms.STATUS_FAILED
+        if (!resendPending) {
+            updateProvider(context, rowId, nextStatus, delivered && nextStatus == Telephony.Sms.STATUS_COMPLETE)
+        }
+        DiagnosticLog.event(
+            "SMS_STATE",
+            "row=$rowId providerStatus=$nextStatus evidence=$deliveryEvidence resendPending=$resendPending"
+        )
         // ── APP-OWNED TRANSPORT VERDICT ─────────────────────────────────────
         //
         // The provider status above cannot carry this: STATUS_PENDING means both "still collecting
@@ -362,7 +379,7 @@ class SmsStatusReceiver : BroadcastReceiver() {
         // that makes an ambiguous outcome survive process death and reboot.
         // SENT callbacks only: a delivery report's result code is not the send result, and writing it
         // here would replace the recorded send result and its failure reason.
-        if (!delivered) {
+        if (!delivered && !resendPending) {
             recordTransportState(
                 context = context,
                 ledgerDao = ledgerDao,
@@ -399,16 +416,16 @@ class SmsStatusReceiver : BroadcastReceiver() {
         )
 
         // v2.6.13: targeted status mutation — only refresh this message.
-        TelephonySyncCoordinator.get(context).mutate(
-            MessageMutation.RefreshStatus(
-                source = MessageEntity.SOURCE_SMS,
-                providerId = rowId
+        if (!resendPending) {
+            TelephonySyncCoordinator.get(context).mutate(
+                MessageMutation.RefreshStatus(
+                    source = MessageEntity.SOURCE_SMS,
+                    providerId = rowId
+                )
             )
-        )
+        }
 
-        // Last, so it overrides the NOT_SENT just written when the refusal was caused by a call.
         if (!delivered) {
-            SmsCallRetry.onSentCallback(appContext, ledgerDao, rowId, partCount, subscriptionId)
             reportSentToWebhook(appContext, rowId, sentConfirmed, sentUnconfirmed, sentFailed, partCount)
         }
     }

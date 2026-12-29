@@ -90,6 +90,11 @@ object SecureStore {
         return keystoreExecutor.submit<String?> { decrypt(encoded) }
     }
 
+    /** Drop the cached plaintext of [encoded], for a secret that is being destroyed. */
+    fun forget(encoded: String) {
+        decryptCache.remove(encoded)
+    }
+
     /** Cryptographically strong random hex string of [byteCount] bytes (2x hex chars). */
     fun randomHex(byteCount: Int): String {
         val bytes = ByteArray(byteCount)

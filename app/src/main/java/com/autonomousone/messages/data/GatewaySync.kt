@@ -1,5 +1,6 @@
 package com.autonomousone.messages.data
 
+import com.autonomousone.messages.companion.CompanionState
 import androidx.room.Dao
 import androidx.room.ColumnInfo
 import androidx.room.Entity
@@ -574,7 +575,14 @@ data class OutboxKeyRefCount(
 interface GatewayEventOutboxDao {
     /** IGNORE: re-enqueueing a committed eventUuid is a no-op, not a duplicate. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertOrIgnore(event: GatewayEventOutboxEntity): Long
+    suspend fun insertEventRow(event: GatewayEventOutboxEntity): Long
+
+    /**
+     * THE way into the outbox. A linked tablet queues nothing for upload, whichever producer asks;
+     * -1 reads as "not inserted", which every caller already handles.
+     */
+    suspend fun insertOrIgnore(event: GatewayEventOutboxEntity): Long =
+        if (CompanionState.processLinked) -1L else insertEventRow(event)
 
     @Query("SELECT id FROM gateway_event_outbox WHERE eventUuid = :eventUuid")
     suspend fun idOf(eventUuid: String): Long?

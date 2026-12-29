@@ -6,23 +6,26 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
-import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.work.ExistingWorkPolicy
 import com.autonomousone.messages.classification.SpamHeuristicRescan
+import com.autonomousone.messages.companion.CompanionState
+import com.autonomousone.messages.companion.CompanionUnlinker
+import com.autonomousone.messages.companion.LinkStatus
+import com.autonomousone.messages.companion.send.OutboxWorker
+import com.autonomousone.messages.companion.sync.PhoneLink
 import com.autonomousone.messages.diagnostics.DebugFrameMetrics
 import com.autonomousone.messages.diagnostics.DebugStrictMode
 import com.autonomousone.messages.diagnostics.DiagnosticsPreferences
 import com.autonomousone.messages.diagnostics.MainThreadStallWatchdog
 import com.autonomousone.messages.diagnostics.ProcessExitDiagnostics
 import com.autonomousone.messages.diagnostics.StallWatchdogGate
+import com.autonomousone.messages.utils.BatteryExemption
 import com.autonomousone.messages.utils.DiagnosticLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,7 +55,17 @@ class MessagesApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Holders.init(this)
+        // First: it publishes the link flag that the gateway and sync guards read.
+        if (CompanionState.get(this).status.value == LinkStatus.UNLINKING) {
+            diagnosticsScope.launch { runCatching { CompanionUnlinker.get(this@MessagesApp).resume() } }
+        }
+        // A message saved just before a process death may have no work queued for it.
+        if (CompanionState.get(this).isLinked) {
+            OutboxWorker.enqueue(this, ExistingWorkPolicy.KEEP)
+        }
         DiagnosticLog.initialize(this)
+        // Starts the link's service and worker while linked, also one made later in this process.
+        diagnosticsScope.launch { PhoneLink.follow(this@MessagesApp) }
         com.autonomousone.messages.evechat.EveChatSession.get(this).install()
         com.autonomousone.messages.sms.SmsCallHoldWorker.resumeIfNeeded(this)
         // Phase 2 observability: missing runtime permissions and Doze-style
@@ -98,6 +111,7 @@ class MessagesApp : Application() {
      * Log tags match the FIX 2 logcat grep: `backfill_triggered_after_*`.
      */
     private fun maybeTriggerStartupCloudBackfill() {
+        if (CompanionState.get(this).isCompanion) return
         try {
             val prefs = com.autonomousone.messages.gateway.GatewayPreferences(this)
             if (!prefs.identityRegistered) {
@@ -182,6 +196,7 @@ class MessagesApp : Application() {
      * thread, and best-effort — reconciliation failing must never stop the app starting.
      */
     private fun reconcileMissedMessages() {
+        if (CompanionState.get(this).isCompanion) return
         diagnosticsScope.launch {
             try {
                 val result = com.autonomousone.messages.data.TelephonySyncCoordinator
@@ -343,12 +358,7 @@ class MessagesApp : Application() {
      * opens the platform's battery-unrestricted settings page.
      */
     private fun maybeWarnBatteryRestriction() {
-        val pm = getSystemService(PowerManager::class.java)
-        val whitelisted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            pm.isIgnoringBatteryOptimizations(packageName)
-        } else {
-            true
-        }
+        val whitelisted = BatteryExemption.isGranted(this)
         if (whitelisted) {
             Log.i("BatteryOptimization", "app_whitelisted=true")
             return
@@ -365,10 +375,7 @@ class MessagesApp : Application() {
                     NotificationChannel(channelId, "Background sync", NotificationManager.IMPORTANCE_HIGH)
                 )
             }
-            val settingsIntent = Intent(
-                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.parse("package:$packageName")
-            )
+            val settingsIntent = BatteryExemption.requestIntent(this)
             val pi = PendingIntent.getActivity(
                 this, 0, settingsIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

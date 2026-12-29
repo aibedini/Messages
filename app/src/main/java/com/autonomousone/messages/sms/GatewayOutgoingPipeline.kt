@@ -216,6 +216,7 @@ object GatewayOutgoingPipeline {
             oneShotOverride = oneShotOverride,
             originCommandId = cmd.commandId,
             clientMessageId = bubbleKey,
+            fromGateway = true,
         )
         // Held counts as handed off: the durable hold store owns the row until the call ends.
         val handedOff = outcome !is SmsSender.SendOutcome.Rejected

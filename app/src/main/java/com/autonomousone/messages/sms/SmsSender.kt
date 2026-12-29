@@ -146,6 +146,8 @@ class SmsSender(
          * client would silently send on the wrong line while claiming to have been authorised.
          */
         oneShotOverride: Boolean = false,
+        /** A gateway or web request, not this device's user: see [SmsCallHoldPolicy.mayRelease]. */
+        fromGateway: Boolean = false,
     ): SendOutcome {
         val sentId = persistToSent(phone, text)
         // Bind carrier callbacks to the durable GMweb task before the radio can
@@ -178,6 +180,7 @@ class SmsSender(
             threadId = threadId,
             assertedSimRef = assertedSimRef,
             oneShotOverride = oneShotOverride,
+            fromGateway = fromGateway,
             onHeld = { held = true }
         )
         return when {
@@ -227,6 +230,7 @@ class SmsSender(
          * preference is never modified by an override.
          */
         oneShotOverride: Boolean = false,
+        fromGateway: Boolean = false,
     ): SendOutcome {
         requireOffMainThread()
         return directSend(
@@ -241,7 +245,8 @@ class SmsSender(
             // The conversation is what makes the sticky SIM enforceable on this device.
             threadId = threadId,
             assertedSimRef = assertedSimRef,
-            oneShotOverride = oneShotOverride
+            oneShotOverride = oneShotOverride,
+            fromGateway = fromGateway
         )
     }
 
@@ -424,7 +429,8 @@ class SmsSender(
                 showToast = showToast,
                 originCommandId = plan.commandId,
                 clientMessageId = clientMessageId,
-                threadId = threadId
+                threadId = threadId,
+                fromGateway = true
             )
             val handedOff = outcome !is SendOutcome.Rejected
             repo.finishCommandFrom(
@@ -560,7 +566,8 @@ class SmsSender(
          * honoured for an immediate send and silently ignored for a delayed one — the same message
          * behaving differently depending on a delay toggle.
          */
-        threadId: Long = 0L
+        threadId: Long = 0L,
+        fromGateway: Boolean = false
     ): Long? =
         when (
             val outcome = sendWithOutcome(
@@ -569,7 +576,8 @@ class SmsSender(
                 subscriptionIdOverride = subscriptionIdOverride,
                 clientMessageId = clientMessageId,
                 gatewayRequestId = gatewayRequestId,
-                threadId = threadId
+                threadId = threadId,
+                fromGateway = fromGateway
             )
         ) {
             is SendOutcome.Accepted -> outcome.rowId
@@ -611,8 +619,11 @@ class SmsSender(
         assertedSimRef: String?,
         oneShotOverride: Boolean
     ): SimChoice {
-        if (threadId <= 0L) return SimChoice.UseRequestOrDefault
-        val preference = runCatching {
+        if (!SendSimPreferencePolicy.hasSomethingToApply(threadId, assertedSimRef)) {
+            return SimChoice.UseRequestOrDefault
+        }
+        // A send with no thread yet has no stored preference, but its assertion still binds it.
+        val preference = if (threadId <= 0L) null else runCatching {
             MessagesDatabase.get(context.applicationContext)
                 .conversationPreferenceDao()
                 .preferredSimRefBlocking(threadId)
@@ -710,6 +721,7 @@ class SmsSender(
         assertedSimRef: String? = null,
         oneShotOverride: Boolean = false,
         callHoldAllowed: Boolean = true,
+        fromGateway: Boolean = false,
         /** Invoked when the message was queued behind a voice call instead of being submitted. */
         onHeld: () -> Unit = {},
     ): Boolean {
@@ -719,6 +731,8 @@ class SmsSender(
         // must refuse the send rather than quietly leaving on the platform default. The rule lives in
         // SendSimPreferencePolicy (pure and exhaustively tested); this is the wiring that feeds it real
         // device state and obeys the verdict.
+        // Every dispatch renews the mark, which a refusal after the call reads.
+        if (fromGateway) SmsCallHoldStore(context).markFromGateway(sentId)
         var requestedSimId: Int? = null
         when (val choice = chooseSim(threadId, subscriptionIdOverride, assertedSimRef, oneShotOverride)) {
             is SimChoice.Blocked ->
@@ -826,6 +840,7 @@ class SmsSender(
                             threadId = threadId,
                             assertedSimRef = assertedSimRef,
                             oneShotOverride = true,
+                            fromGateway = fromGateway,
                             heldAt = System.currentTimeMillis()
                         )
                     )
@@ -989,7 +1004,8 @@ class SmsSender(
             threadId = send.threadId.takeIf { it > 0L } ?: row.threadId,
             assertedSimRef = send.assertedSimRef,
             oneShotOverride = send.oneShotOverride,
-            callHoldAllowed = !ignoreCall
+            callHoldAllowed = !ignoreCall,
+            fromGateway = send.fromGateway || SmsCallHoldStore(context).isFromGateway(send.rowId)
         )
     }
 

@@ -262,6 +262,13 @@ interface ConversationPreferenceDao {
     @Query("SELECT preferredSimRef FROM conversation_preferences WHERE threadId = :threadId LIMIT 1")
     suspend fun preferredSimRef(threadId: Long): String?
 
+    /** Pinned conversations after [afterThreadId], oldest thread first. */
+    @Query(
+        "SELECT * FROM conversation_preferences WHERE preferredSimRef IS NOT NULL " +
+            "AND threadId > :afterThreadId ORDER BY threadId LIMIT :limit"
+    )
+    suspend fun pinnedSimsAfter(afterThreadId: Long, limit: Int): List<ConversationPreferenceEntity>
+
     /**
      * BLOCKING read of the sticky SIM, for the send path only.
      *

@@ -19,6 +19,9 @@ package com.autonomousone.messages.security
  * `READ_MESSAGES` + `AI_SUGGEST`, history from-now-on only, and every send,
  * mark-read, manage-devices or sensitive capability explicitly forbidden.
  *
+ * `ANDROID_TABLET` is a tablet linked to this phone: a browser's messaging
+ * rights and history choice, never MANAGE_DEVICES or AI_SUGGEST.
+ *
  * PairingCapabilityContractTest fails the build if these lists drift from the
  * protocol JSON. Do NOT edit this object without updating the JSON in the
  * same commit on BOTH repositories.
@@ -26,6 +29,7 @@ package com.autonomousone.messages.security
 object PairingCapabilityContract {
     const val DEVICE_TYPE_WEB_PWA = "WEB_PWA"
     const val DEVICE_TYPE_AI_AGENT = "AI_AGENT"
+    const val DEVICE_TYPE_ANDROID_TABLET = "ANDROID_TABLET"
 
     const val HISTORY_FULL = "FULL_HISTORY"
     const val HISTORY_FROM_NOW_ON = "FROM_NOW_ON"
@@ -74,16 +78,20 @@ object PairingCapabilityContract {
     /** Mirror of `device_type_policy.WEB_PWA.forbidden_capabilities`. */
     val WEB_PWA_FORBIDDEN_CAPABILITIES: List<String> = AI_CAPABILITIES
 
+    /** Mirror of `device_type_policy.ANDROID_TABLET.forbidden_capabilities`. */
+    val ANDROID_TABLET_FORBIDDEN_CAPABILITIES: List<String> = listOf("AI_SUGGEST", "MANAGE_DEVICES")
+
     private val ALL_KNOWN_CAPABILITIES: List<String> =
         BASE_CAPABILITIES + SENSITIVE_CAPABILITIES + RESERVED_CAPABILITIES + AI_CAPABILITIES
 
     fun isSupportedDeviceType(deviceType: String): Boolean =
-        deviceType == DEVICE_TYPE_WEB_PWA || deviceType == DEVICE_TYPE_AI_AGENT
+        deviceType == DEVICE_TYPE_WEB_PWA || deviceType == DEVICE_TYPE_AI_AGENT ||
+            deviceType == DEVICE_TYPE_ANDROID_TABLET
 
     /**
      * The ONLY way the app builds a certificate capability list.
      *
-     * WEB_PWA keeps today's behaviour: the base set plus the sensitive grants
+     * WEB_PWA and ANDROID_TABLET get the base set plus the sensitive grants
      * the operator enabled. AI_AGENT is always exactly
      * [AI_AGENT_REQUIRED_CAPABILITIES] — extra grants (including SEND_MESSAGES)
      * are structurally impossible. Unknown device types throw (fail closed).
@@ -92,7 +100,7 @@ object PairingCapabilityContract {
         deviceType: String,
         sensitiveGrants: Collection<String> = emptyList(),
     ): List<String> = when (deviceType) {
-        DEVICE_TYPE_WEB_PWA -> buildList {
+        DEVICE_TYPE_WEB_PWA, DEVICE_TYPE_ANDROID_TABLET -> buildList {
             addAll(BASE_CAPABILITIES)
             SENSITIVE_CAPABILITIES.forEach { capability ->
                 if (capability in sensitiveGrants) add(capability)
@@ -105,10 +113,17 @@ object PairingCapabilityContract {
     /** AI_AGENT can never request full history. */
     fun historyGrantFor(deviceType: String, fullHistoryRequested: Boolean): String =
         when (deviceType) {
-            DEVICE_TYPE_WEB_PWA -> if (fullHistoryRequested) HISTORY_FULL else HISTORY_FROM_NOW_ON
+            DEVICE_TYPE_WEB_PWA, DEVICE_TYPE_ANDROID_TABLET -> if (fullHistoryRequested) HISTORY_FULL else HISTORY_FROM_NOW_ON
             DEVICE_TYPE_AI_AGENT -> HISTORY_FROM_NOW_ON
             else -> throw IllegalArgumentException("unsupported_device_type")
         }
+
+    /** Whether a certificate for [deviceType] may carry [grant]. Fail closed. */
+    fun historyGrantAllowed(deviceType: String, grant: String): Boolean = when (grant) {
+        HISTORY_FROM_NOW_ON -> isSupportedDeviceType(deviceType)
+        HISTORY_FULL -> deviceType == DEVICE_TYPE_WEB_PWA || deviceType == DEVICE_TYPE_ANDROID_TABLET
+        else -> false
+    }
 
     /**
      * Fail-closed predicate used immediately before signing a certificate and
@@ -129,6 +144,11 @@ object PairingCapabilityContract {
                 required = AI_AGENT_REQUIRED_CAPABILITIES
                 optional = emptyList()
                 forbidden = AI_AGENT_FORBIDDEN_CAPABILITIES
+            }
+            DEVICE_TYPE_ANDROID_TABLET -> {
+                required = BASE_CAPABILITIES
+                optional = SENSITIVE_CAPABILITIES
+                forbidden = ANDROID_TABLET_FORBIDDEN_CAPABILITIES
             }
             else -> return false
         }
